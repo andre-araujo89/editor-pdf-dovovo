@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnnotationLayer, type DrawStyle, type PendingImage } from './components/AnnotationLayer'
+import { FormLayer } from './components/FormLayer'
 import { PageCanvas } from './components/PageCanvas'
 import { RangeDialog } from './components/RangeDialog'
 import { SearchPanel } from './components/SearchPanel'
+import { SignatureDialog } from './components/SignatureDialog'
 import { TextDialog } from './components/TextDialog'
 import { Thumbnails } from './components/Thumbnails'
 import type { Annotation, Pt, Tool } from './lib/annotations'
@@ -21,12 +23,14 @@ import { baseName, downloadBytes, readFile } from './lib/files'
 import { openForView, pageTextBoxes, type PdfDoc } from './lib/pdfjs'
 import type { TextBox } from './lib/textSnap'
 import { loadImageFile } from './lib/images'
+import { readForm, type FormInfo, type FormValue, type FormValues } from './lib/forms'
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
 
 type Dialog =
   | { kind: 'extract' }
   | { kind: 'split' }
+  | { kind: 'signature' }
   | { kind: 'new-text'; type: 'text' | 'note'; pageId: string; at: Pt; rot: number }
   | { kind: 'edit-text'; ann: Annotation & { type: 'text' | 'note' } }
   | null
@@ -43,8 +47,16 @@ const TOOLS: { tool: Tool; label: string; title: string }[] = [
   { tool: 'strike', label: 'Riscar', title: 'Tachar (riscar)' },
   { tool: 'note', label: 'Nota', title: 'Nota de comentário' },
   { tool: 'text', label: 'Texto', title: 'Caixa de texto' },
-  { tool: 'image', label: 'Imagem', title: 'Inserir imagem: escolha o arquivo e clique ou arraste na página' },
-  { tool: 'whiteout', label: 'Cobrir', title: 'Caixa branca para cobrir conteúdo. O texto por baixo continua no arquivo.' },
+  {
+    tool: 'image',
+    label: 'Imagem',
+    title: 'Inserir imagem: escolha o arquivo e clique ou arraste na página',
+  },
+  {
+    tool: 'whiteout',
+    label: 'Cobrir',
+    title: 'Caixa branca para cobrir conteúdo. O texto por baixo continua no arquivo.',
+  },
   { tool: 'ink', label: 'Caneta', title: 'Desenho à mão livre' },
   { tool: 'rect', label: 'Retângulo', title: 'Retângulo' },
   { tool: 'ellipse', label: 'Elipse', title: 'Elipse' },
@@ -67,6 +79,12 @@ export default function App() {
   const [highlightColor, setHighlightColor] = useState('#ffeb3b')
   const [selectedAnn, setSelectedAnn] = useState<string | null>(null)
   const [pendingImage, setPendingImage] = useState<PendingImage | null>(null)
+  const [forms, setForms] = useState<Map<string, FormInfo>>(new Map())
+  const [formEdits, setFormEdits] = useState<Map<string, FormValues>>(new Map())
+
+  function setFormValue(sourceId: string, field: string, value: FormValue) {
+    setFormEdits((m) => new Map(m).set(sourceId, { ...m.get(sourceId), [field]: value }))
+  }
   const imageInput = useRef<HTMLInputElement>(null)
   const textCache = useRef(new Map<string, Promise<TextBox[]>>())
   const loaders = useRef(new Map<string, () => Promise<TextBox[]>>())
@@ -141,34 +159,44 @@ export default function App() {
   )
   const drawStyle = HIGHLIGHTS.includes(tool) ? { ...style, color: highlightColor } : style
 
-  async function loadFiles(files: File[]): Promise<{ srcs: SourceFile[]; views: [string, PdfDoc][] }> {
+  async function loadFiles(files: File[]): Promise<{ srcs: SourceFile[]; views: [string, PdfDoc][]; infos: [string, FormInfo][] }> {
     const srcs: SourceFile[] = []
     const views: [string, PdfDoc][] = []
+    const infos: [string, FormInfo][] = []
     for (const file of files) {
       try {
         const bytes = await readFile(file)
         const view = await openForView(bytes)
-        const src: SourceFile = { id: newId('src'), name: file.name, bytes, pageCount: view.numPages }
+        const src: SourceFile = {
+          id: newId('src'),
+          name: file.name,
+          bytes,
+          pageCount: view.numPages,
+        }
         srcs.push(src)
         views.push([src.id, view])
+        const info = await readForm(bytes).catch(() => null)
+        if (info && info.widgets.length) infos.push([src.id, info])
       } catch {
         setStatus(`Não foi possível abrir "${file.name}". O arquivo pode estar danificado ou protegido por senha.`)
       }
     }
-    return { srcs, views }
+    return { srcs, views, infos }
   }
 
   async function openFiles(files: File[], mode: 'replace' | 'append') {
     const pdfs = files.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
     if (pdfs.length === 0) return
     setStatus('Abrindo…')
-    const { srcs, views } = await loadFiles(pdfs)
+    const { srcs, views, infos } = await loadFiles(pdfs)
     if (srcs.length === 0) return
     const newPages = srcs.flatMap(pagesFromSource)
     if (mode === 'replace' || !hasDoc) {
       docs.forEach((d) => void d.loadingTask.destroy())
       setSources(new Map(srcs.map((s) => [s.id, s])))
       setDocs(new Map(views))
+      setForms(new Map(infos))
+      setFormEdits(new Map())
       setSnap({ pages: newPages, annots: [] })
       setSelectedAnn(null)
       setHistory([])
@@ -179,11 +207,16 @@ export default function App() {
     } else {
       setSources((m) => new Map([...m, ...srcs.map((s) => [s.id, s] as const)]))
       setDocs((m) => new Map([...m, ...views]))
+      setForms((m) => new Map([...m, ...infos]))
       // Insere depois da página atual.
       const at = Math.min(current + 1, pages.length)
       commit([...pages.slice(0, at), ...newPages, ...pages.slice(at)])
     }
-    setStatus(`${srcs.length} arquivo(s) aberto(s), ${newPages.length} página(s).`)
+    const fieldCount = infos.reduce((n, [, f]) => n + f.widgets.length, 0)
+    setStatus(
+      `${srcs.length} arquivo(s) aberto(s), ${newPages.length} página(s).` +
+        (fieldCount ? ` Este documento tem ${fieldCount} campo(s) de formulário: clique neles para preencher.` : ''),
+    )
   }
 
   const targetIds = useMemo(() => {
@@ -209,12 +242,12 @@ export default function App() {
     if (!hasDoc) return
     setStatus('Gerando PDF…')
     try {
-      downloadBytes(await buildPdf(pages, sources, annots), `${title}.pdf`)
+      downloadBytes(await buildPdf(pages, sources, annots, formEdits), `${title}.pdf`)
       setStatus('PDF salvo.')
     } catch (e) {
       setStatus(`Erro ao salvar: ${(e as Error).message}`)
     }
-  }, [hasDoc, pages, sources, annots, title])
+  }, [hasDoc, pages, sources, annots, formEdits, title])
 
   const goTo = useCallback(
     (index: number) => {
@@ -493,6 +526,9 @@ export default function App() {
               ))}
             </select>
           </label>
+          <button className="primary" onClick={() => setDialog({ kind: 'signature' })} title="Assinar o documento">
+            Assinar
+          </button>
           {selectedAnn && (
             <button className="danger" onClick={() => deleteAnn(selectedAnn)} title="Excluir marcação (Delete)">
               Excluir marcação
@@ -539,31 +575,45 @@ export default function App() {
                   {doc && (
                     <PageCanvas doc={doc} sourceIndex={p.sourceIndex} rotation={p.rotation} scale={zoom * 1.25}>
                       {(vp) => (
-                        <AnnotationLayer
-                          viewport={vp}
-                          pageId={p.id}
-                          annotations={annots.filter((a) => a.pageId === p.id)}
-                          tool={tool}
-                          style={drawStyle}
-                          selectedId={selectedAnn}
-                          onAdd={(ann) => {
-                            addAnn(ann)
-                            if (ann.type === 'image') {
-                              setPendingImage(null)
-                              setStatus(null)
-                              setTool('select')
-                              setSelectedAnn(ann.id)
-                            }
-                          }}
-                          pendingImage={tool === 'image' ? pendingImage : null}
-                          loadTextBoxes={textLoader(p.sourceId, p.sourceIndex)}
-                          onUpdate={updateAnn}
-                          onSelect={setSelectedAnn}
-                          onRequestText={(type, at, rot) => setDialog({ kind: 'new-text', type, pageId: p.id, at, rot })}
-                          onEdit={(ann) => {
-                            if (ann.type === 'text' || ann.type === 'note') setDialog({ kind: 'edit-text', ann })
-                          }}
-                        />
+                        <>
+                          <AnnotationLayer
+                            viewport={vp}
+                            pageId={p.id}
+                            annotations={annots.filter((a) => a.pageId === p.id)}
+                            tool={tool}
+                            style={drawStyle}
+                            selectedId={selectedAnn}
+                            onAdd={(ann) => {
+                              addAnn(ann)
+                              if (ann.type === 'image') {
+                                setPendingImage(null)
+                                setStatus(null)
+                                setTool('select')
+                                setSelectedAnn(ann.id)
+                              }
+                            }}
+                            pendingImage={tool === 'image' ? pendingImage : null}
+                            loadTextBoxes={textLoader(p.sourceId, p.sourceIndex)}
+                            onUpdate={updateAnn}
+                            onSelect={setSelectedAnn}
+                            onRequestText={(type, at, rot) => setDialog({ kind: 'new-text', type, pageId: p.id, at, rot })}
+                            onEdit={(ann) => {
+                              if (ann.type === 'text' || ann.type === 'note') setDialog({ kind: 'edit-text', ann })
+                            }}
+                          />
+                          {forms.has(p.sourceId) && (
+                            <FormLayer
+                              viewport={vp}
+                              group={p.id}
+                              widgets={forms.get(p.sourceId)!.widgets.filter((w) => w.sourceIndex === p.sourceIndex)}
+                              values={{
+                                ...forms.get(p.sourceId)!.values,
+                                ...formEdits.get(p.sourceId),
+                              }}
+                              onChange={(field, value) => setFormValue(p.sourceId, field, value)}
+                            />
+                          )}
+                        </>
                       )}
                     </PageCanvas>
                   )}
@@ -601,7 +651,7 @@ export default function App() {
           onConfirm={(value) => {
             try {
               const picked = parsePageRange(value, pages.length).map((i) => pages[i])
-              void buildPdf(picked, sources, annots).then((b) => downloadBytes(b, `${title}-paginas.pdf`))
+              void buildPdf(picked, sources, annots, formEdits).then((b) => downloadBytes(b, `${title}-paginas.pdf`))
               setDialog(null)
               return null
             } catch (e) {
@@ -625,7 +675,7 @@ export default function App() {
             for (let i = 0; i < pages.length; i += n) parts.push(pages.slice(i, i + n))
             void (async () => {
               for (let i = 0; i < parts.length; i++) {
-                downloadBytes(await buildPdf(parts[i], sources, annots), `${title}-parte${i + 1}.pdf`)
+                downloadBytes(await buildPdf(parts[i], sources, annots, formEdits), `${title}-parte${i + 1}.pdf`)
               }
               setStatus(`${parts.length} arquivo(s) salvo(s).`)
             })()
@@ -634,6 +684,18 @@ export default function App() {
           }}
         />
       )}
+      {dialog?.kind === 'signature' && (
+        <SignatureDialog
+          onCancel={() => setDialog(null)}
+          onConfirm={(sig) => {
+            setDialog(null)
+            setPendingImage(sig)
+            setTool('image')
+            setStatus('Clique na página onde a assinatura deve ficar, ou arraste para escolher o tamanho.')
+          }}
+        />
+      )}
+
       {dialog?.kind === 'new-text' && (
         <TextDialog
           title={dialog.type === 'note' ? 'Nova nota' : 'Nova caixa de texto'}
@@ -642,7 +704,15 @@ export default function App() {
           onConfirm={(text) => {
             const base = { id: newId('ann'), pageId: dialog.pageId, text }
             if (dialog.type === 'note') addAnn({ ...base, type: 'note', color: '#ffd54f', at: dialog.at })
-            else addAnn({ ...base, type: 'text', color: style.color, at: dialog.at, size: style.textSize, rot: dialog.rot })
+            else
+              addAnn({
+                ...base,
+                type: 'text',
+                color: style.color,
+                at: dialog.at,
+                size: style.textSize,
+                rot: dialog.rot,
+              })
             setDialog(null)
           }}
         />

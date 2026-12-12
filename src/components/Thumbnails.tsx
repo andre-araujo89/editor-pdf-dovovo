@@ -59,7 +59,9 @@ export function Thumbnails({ pages, docs, selected, current, onSelect, onOpen, o
               onOpen(i)
             }}
           >
-            {doc && <PageCanvas doc={doc} sourceIndex={p.sourceIndex} rotation={p.rotation} scale={1} fitBox={120} className="thumb-canvas" />}
+            {doc && (
+              <PageCanvas doc={doc} sourceIndex={p.sourceIndex} rotation={p.rotation} scale={1} fitBox={120} className="thumb-canvas" />
+            )}
             <span className="thumb-num">{i + 1}</span>
           </div>
         )

@@ -53,7 +53,6 @@ type Drag =
   | { kind: 'resize'; ann: Annotation & { a: Pt; b: Pt }; fixed: Pt }
   | { kind: 'image'; start: [number, number]; end: [number, number] }
 
-
 export function AnnotationLayer(props: Props) {
   const { viewport, pageId, annotations, tool, style, selectedId } = props
   const svgRef = useRef<SVGSVGElement>(null)
@@ -90,7 +89,12 @@ export function AnnotationLayer(props: Props) {
     if (lines.length === 0) return ann
     const xs = lines.flatMap(([p, q]) => [p[0], q[0]])
     const ys = lines.flatMap(([p, q]) => [p[1], q[1]])
-    return { ...ann, lines, a: [Math.min(...xs), Math.min(...ys)], b: [Math.max(...xs), Math.max(...ys)] } as Annotation
+    return {
+      ...ann,
+      lines,
+      a: [Math.min(...xs), Math.min(...ys)],
+      b: [Math.max(...xs), Math.max(...ys)],
+    } as Annotation
   }
 
   function toPdf(e: ReactPointerEvent | React.MouseEvent): Pt {
@@ -172,13 +176,19 @@ export function AnnotationLayer(props: Props) {
     } else if (drag.kind === 'image') {
       const [a, b] = imageBox(drag.start, drag.end)
       const img = props.pendingImage!
-      props.onAdd({ id: newId('ann'), pageId, color: '#000000', type: 'image', a, b, src: img.src, rot: viewport.rotation })
+      props.onAdd({
+        id: newId('ann'),
+        pageId,
+        color: '#000000',
+        type: 'image',
+        a,
+        b,
+        src: img.src,
+        rot: viewport.rotation,
+      })
     } else {
       const a = drag.ann
-      const big =
-        a.type === 'ink'
-          ? a.points.length > 1
-          : 'b' in a && Math.hypot(a.a[0] - a.b[0], a.a[1] - a.b[1]) > 3
+      const big = a.type === 'ink' ? a.points.length > 1 : 'b' in a && Math.hypot(a.a[0] - a.b[0], a.a[1] - a.b[1]) > 3
       if (big) props.onAdd(withSnap(a))
     }
     setDrag(null)
@@ -194,7 +204,16 @@ export function AnnotationLayer(props: Props) {
   if (drag?.kind === 'draw') shown.push(withSnap(drag.ann))
   if (drag?.kind === 'image' && props.pendingImage) {
     const [a, b] = imageBox(drag.start, drag.end)
-    shown.push({ id: 'rascunho', pageId, color: '#000', type: 'image', a, b, src: props.pendingImage.src, rot: viewport.rotation })
+    shown.push({
+      id: 'rascunho',
+      pageId,
+      color: '#000',
+      type: 'image',
+      a,
+      b,
+      src: props.pendingImage.src,
+      rot: viewport.rotation,
+    })
   }
   const found = tool === 'select' ? shown.find((a) => a.id === selectedId) : undefined
   const selected = found && isResizable(found) ? found : undefined
@@ -234,7 +253,6 @@ export function AnnotationLayer(props: Props) {
     </svg>
   )
 }
-
 
 type BoxTool = 'highlight' | 'underline' | 'strike' | 'rect' | 'ellipse' | 'whiteout'
 
@@ -286,7 +304,19 @@ function AnnotationShape({ ann, viewport, selected }: { ann: Annotation; viewpor
       )
     case 'whiteout': {
       const r = screenBox(ann.a, ann.b)
-      return <rect {...common} x={r.x} y={r.y} width={r.w} height={r.h} fill={ann.color} stroke="#c8ccd4" strokeDasharray="4 3" strokeWidth={selected ? 0 : 1} />
+      return (
+        <rect
+          {...common}
+          x={r.x}
+          y={r.y}
+          width={r.w}
+          height={r.h}
+          fill={ann.color}
+          stroke="#c8ccd4"
+          strokeDasharray="4 3"
+          strokeWidth={selected ? 0 : 1}
+        />
+      )
     }
     case 'image': {
       const r = screenBox(ann.a, ann.b)
@@ -318,7 +348,16 @@ function AnnotationShape({ ann, viewport, selected }: { ann: Annotation; viewpor
     case 'ellipse': {
       const r = screenBox(ann.a, ann.b)
       return (
-        <ellipse {...common} cx={r.x + r.w / 2} cy={r.y + r.h / 2} rx={r.w / 2} ry={r.h / 2} fill="none" stroke={ann.color} strokeWidth={ann.width * s} />
+        <ellipse
+          {...common}
+          cx={r.x + r.w / 2}
+          cy={r.y + r.h / 2}
+          rx={r.w / 2}
+          ry={r.h / 2}
+          fill="none"
+          stroke={ann.color}
+          strokeWidth={ann.width * s}
+        />
       )
     }
     case 'line':

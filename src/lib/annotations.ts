@@ -1,14 +1,4 @@
-import {
-  BlendMode,
-  degrees,
-  PDFHexString,
-  PDFName,
-  rgb,
-  StandardFonts,
-  type PDFDocument,
-  type PDFFont,
-  type PDFPage,
-} from 'pdf-lib'
+import { BlendMode, degrees, PDFHexString, PDFName, rgb, StandardFonts, type PDFDocument, type PDFFont, type PDFPage } from 'pdf-lib'
 
 /** Ponto no espaço de coordenadas do PDF (pontos, origem no canto inferior esquerdo da página sem rotação). */
 export type Pt = [number, number]
@@ -113,7 +103,12 @@ export function moveAnnotation(ann: Annotation, dx: number, dy: number): Annotat
     case 'image':
       return { ...ann, a: mv(ann.a), b: mv(ann.b) }
     default:
-      return { ...ann, a: mv(ann.a), b: mv(ann.b), lines: ann.lines?.map(([p, q]) => [mv(p), mv(q)]) }
+      return {
+        ...ann,
+        a: mv(ann.a),
+        b: mv(ann.b),
+        lines: ann.lines?.map(([p, q]) => [mv(p), mv(q)]),
+      }
   }
 }
 
@@ -177,7 +172,15 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
       case 'highlight': {
         for (const [a, b] of ann.lines ?? [[ann.a, ann.b]]) {
           const r = boxOf(a, b)
-          page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color, opacity: 0.4, blendMode: BlendMode.Multiply })
+          page.drawRectangle({
+            x: r.x,
+            y: r.y,
+            width: r.w,
+            height: r.h,
+            color,
+            opacity: 0.4,
+            blendMode: BlendMode.Multiply,
+          })
         }
         break
       }
@@ -186,7 +189,12 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
         for (const [a, b] of ann.lines ?? [[ann.a, ann.b]]) {
           const r = boxOf(a, b)
           const y = ann.type === 'underline' ? r.y + r.h * 0.12 : r.y + r.h * 0.45
-          page.drawLine({ start: { x: r.x, y }, end: { x: r.x + r.w, y }, thickness: ann.width, color })
+          page.drawLine({
+            start: { x: r.x, y },
+            end: { x: r.x + r.w, y },
+            thickness: ann.width,
+            color,
+          })
         }
         break
       }
@@ -204,7 +212,14 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
       }
       case 'rect': {
         const r = boxOf(ann.a, ann.b)
-        page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, borderColor: color, borderWidth: ann.width })
+        page.drawRectangle({
+          x: r.x,
+          y: r.y,
+          width: r.w,
+          height: r.h,
+          borderColor: color,
+          borderWidth: ann.width,
+        })
         break
       }
       case 'ellipse': {
@@ -221,10 +236,20 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
       }
       case 'line':
       case 'arrow': {
-        page.drawLine({ start: { x: ann.a[0], y: ann.a[1] }, end: { x: ann.b[0], y: ann.b[1] }, thickness: ann.width, color })
+        page.drawLine({
+          start: { x: ann.a[0], y: ann.a[1] },
+          end: { x: ann.b[0], y: ann.b[1] },
+          thickness: ann.width,
+          color,
+        })
         if (ann.type === 'arrow') {
           for (const p of arrowHead(ann.a, ann.b, 6 + ann.width * 3)) {
-            page.drawLine({ start: { x: ann.b[0], y: ann.b[1] }, end: { x: p[0], y: p[1] }, thickness: ann.width, color })
+            page.drawLine({
+              start: { x: ann.b[0], y: ann.b[1] },
+              end: { x: p[0], y: p[1] },
+              thickness: ann.width,
+              color,
+            })
           }
         }
         break
@@ -233,7 +258,13 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
         if (ann.points.length < 2) break
         // drawSvgPath usa y para baixo; invertendo o sinal ficamos no espaço do PDF.
         const path = ann.points.map((p, i) => `${i ? 'L' : 'M'}${p[0]} ${-p[1]}`).join(' ')
-        page.drawSvgPath(path, { x: 0, y: 0, borderColor: color, borderWidth: ann.width, borderLineCap: 1 })
+        page.drawSvgPath(path, {
+          x: 0,
+          y: 0,
+          borderColor: color,
+          borderWidth: ann.width,
+          borderLineCap: 1,
+        })
         break
       }
       case 'text': {

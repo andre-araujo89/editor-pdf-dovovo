@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { snapToText, type TextBox } from './textSnap'
 
 // Três linhas de 10 letras com 10 pt cada letra, fonte 10.
-const boxes: TextBox[] = [700, 680, 660].map((y) => ({ x: 100, y, width: 100, height: 10, chars: 10 }))
+const boxes: TextBox[] = [700, 680, 660].map((y) => ({
+  x: 100,
+  y,
+  width: 100,
+  height: 10,
+  chars: 10,
+}))
 
 describe('snapToText', () => {
   it('seleciona parte de uma linha, em letras inteiras', () => {

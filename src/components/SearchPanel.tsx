@@ -15,7 +15,10 @@ interface Props {
 }
 
 function normalize(s: string): string {
-  return s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+  return s
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
 }
 
 export function SearchPanel({ pages, docs, onGo, onClose }: Props) {
@@ -45,7 +48,10 @@ export function SearchPanel({ pages, docs, onGo, onClose }: Props) {
       let at = norm.indexOf(q)
       while (at !== -1) {
         const start = Math.max(0, at - 30)
-        found.push({ pageIndex: i, snippet: (start > 0 ? '…' : '') + text.slice(start, at + q.length + 30).replace(/\s+/g, ' ') + '…' })
+        found.push({
+          pageIndex: i,
+          snippet: (start > 0 ? '…' : '') + text.slice(start, at + q.length + 30).replace(/\s+/g, ' ') + '…',
+        })
         at = norm.indexOf(q, at + q.length)
       }
     }
@@ -61,7 +67,13 @@ export function SearchPanel({ pages, docs, onGo, onClose }: Props) {
           void run()
         }}
       >
-        <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar no documento" aria-label="Buscar" />
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Buscar no documento"
+          aria-label="Buscar"
+        />
         <button type="submit" disabled={busy}>
           Buscar
         </button>

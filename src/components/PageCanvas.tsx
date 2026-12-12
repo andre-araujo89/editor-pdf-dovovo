@@ -32,7 +32,10 @@ export function PageCanvas({ doc, sourceIndex, rotation, scale, fitBox, classNam
     void doc.getPage(sourceIndex + 1).then((page) => {
       if (cancelled) return
       const rot = (page.rotate + rotation) % 360
-      const vp = page.getViewport({ scale: fit(page.getViewport({ scale: 1, rotation: rot }), scale, fitBox), rotation: rot })
+      const vp = page.getViewport({
+        scale: fit(page.getViewport({ scale: 1, rotation: rot }), scale, fitBox),
+        rotation: rot,
+      })
       setViewport(vp)
     })
     return () => {
@@ -43,7 +46,9 @@ export function PageCanvas({ doc, sourceIndex, rotation, scale, fitBox, classNam
   useEffect(() => {
     const el = boxRef.current
     if (!el) return
-    const obs = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { rootMargin: '400px' })
+    const obs = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), {
+      rootMargin: '400px',
+    })
     obs.observe(el)
     return () => obs.disconnect()
   }, [])

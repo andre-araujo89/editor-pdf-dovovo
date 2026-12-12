@@ -1,5 +1,6 @@
 import { degrees, PDFDocument } from 'pdf-lib'
 import { drawAnnotations, type Annotation } from './annotations'
+import { applyFormValues, type FormValues } from './forms'
 
 /** Um arquivo PDF aberto no editor. */
 export interface SourceFile {
@@ -90,12 +91,43 @@ export function parsePageRange(input: string, pageCount: number): number[] {
   return result
 }
 
-/** Monta um novo PDF com as páginas na ordem e rotação atuais. */
+/** Valores de formulário editados, por arquivo de origem. */
+export type FormEdits = ReadonlyMap<string, FormValues>
+
+/** As páginas são exatamente as do arquivo, na ordem original? */
+function isWholeSource(pages: PageItem[], source: SourceFile | undefined): boolean {
+  return !!source && pages.length === source.pageCount && pages.every((p, i) => p.sourceId === source.id && p.sourceIndex === i)
+}
+
+/**
+ * Monta um novo PDF com as páginas na ordem e rotação atuais.
+ *
+ * Quando o resultado é o próprio arquivo aberto (mesmas páginas, mesma ordem), ele é
+ * editado no lugar e os formulários continuam preenchíveis. Ao juntar ou reorganizar
+ * arquivos, os formulários preenchidos são achatados (viram texto fixo), porque os
+ * campos não sobrevivem à cópia de páginas entre documentos.
+ */
 export async function buildPdf(
   pages: PageItem[],
   sources: ReadonlyMap<string, SourceFile>,
   annotations: readonly Annotation[] = [],
+  formEdits: FormEdits = new Map(),
 ): Promise<Uint8Array> {
+  const first = pages[0] && sources.get(pages[0].sourceId)
+  if (first && isWholeSource(pages, first)) {
+    const doc = await PDFDocument.load(first.bytes, { ignoreEncryption: true })
+    const edits = formEdits.get(first.id)
+    if (edits) applyFormValues(doc, edits)
+    const docPages = doc.getPages()
+    for (let i = 0; i < pages.length; i++) {
+      const page = docPages[i]
+      page.setRotation(degrees(normalizeRotation(page.getRotation().angle + pages[i].rotation)))
+      const anns = annotations.filter((a) => a.pageId === pages[i].id)
+      if (anns.length) await drawAnnotations(doc, page, anns)
+    }
+    return doc.save()
+  }
+
   const out = await PDFDocument.create()
   const loaded = new Map<string, PDFDocument>()
   for (const page of pages) {
@@ -104,6 +136,15 @@ export async function buildPdf(
       const file = sources.get(page.sourceId)
       if (!file) throw new Error('Arquivo de origem não encontrado')
       src = await PDFDocument.load(file.bytes, { ignoreEncryption: true })
+      const edits = formEdits.get(page.sourceId)
+      if (edits && Object.keys(edits).length) {
+        applyFormValues(src, edits)
+        try {
+          src.getForm().flatten()
+        } catch {
+          // Alguns formulários não podem ser achatados; seguem como estão.
+        }
+      }
       loaded.set(page.sourceId, src)
     }
     const [copied] = await out.copyPages(src, [page.sourceIndex])

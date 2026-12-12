@@ -29,7 +29,13 @@ export async function pageTextBoxes(doc: PdfDoc, index: number): Promise<TextBox
     if (!('str' in it) || !it.str.trim()) continue
     const [a, b, c, d, e, f] = it.transform as number[]
     if (Math.abs(b) > 0.01 || Math.abs(c) > 0.01 || a <= 0) continue
-    boxes.push({ x: e, y: f, width: it.width, height: it.height || Math.abs(d), chars: it.str.length })
+    boxes.push({
+      x: e,
+      y: f,
+      width: it.width,
+      height: it.height || Math.abs(d),
+      chars: it.str.length,
+    })
   }
   return boxes
 }

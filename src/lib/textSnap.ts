@@ -77,7 +77,11 @@ export function snapToText(boxes: TextBox[], start: Pt, end: Pt): [Pt, Pt][] {
       x1 = bottom[0]
     }
     const clip = clipLine(line, x0, x1)
-    if (clip) out.push([[clip[0], line.y0], [clip[1], line.y1]])
+    if (clip)
+      out.push([
+        [clip[0], line.y0],
+        [clip[1], line.y1],
+      ])
   })
   return out
 }
