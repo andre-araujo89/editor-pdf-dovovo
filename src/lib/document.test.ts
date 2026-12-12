@@ -1,4 +1,4 @@
-import { PDFDocument } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFHexString, PDFName } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import {
   buildPdf,
@@ -9,6 +9,7 @@ import {
   rotatePages,
   type SourceFile,
 } from './document'
+import type { Annotation } from './annotations'
 
 async function makePdf(widths: number[]): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
@@ -61,5 +62,27 @@ describe('buildPdf', () => {
     expect(out.getPages().map((p) => p.getWidth())).toEqual([300, 100, 200])
     expect(out.getPage(0).getRotation().angle).toBe(90)
     expect(out.getPage(1).getRotation().angle).toBe(0)
+  })
+})
+
+describe('buildPdf com marcações', () => {
+  it('aplica desenhos no conteúdo e cria notas como comentários', async () => {
+    const a = await source('a', [600, 600])
+    const pages = pagesFromSource(a)
+    const anns: Annotation[] = [
+      { id: '1', pageId: pages[0].id, type: 'highlight', color: '#ffeb3b', a: [10, 10], b: [100, 40], width: 2 },
+      { id: '2', pageId: pages[0].id, type: 'ink', color: '#e53935', points: [[0, 0], [50, 50], [80, 20]], width: 2 },
+      { id: '3', pageId: pages[0].id, type: 'arrow', color: '#000000', a: [0, 0], b: [100, 100], width: 2 },
+      { id: '4', pageId: pages[0].id, type: 'text', color: '#000000', at: [50, 500], text: 'Atenção: ção ✓\nlinha 2', size: 14, rot: 0 },
+      { id: '5', pageId: pages[1].id, type: 'note', color: '#ffc107', at: [300, 300], text: 'Revisar este parágrafo' },
+      { id: '6', pageId: 'pagina-excluida', type: 'rect', color: '#000000', a: [0, 0], b: [10, 10], width: 1 },
+    ]
+    const out = await PDFDocument.load(await buildPdf(pages, new Map([[a.id, a]]), anns))
+    const notes = out.getPage(1).node.Annots()
+    expect(notes?.size()).toBe(1)
+    const note = out.context.lookup(notes!.get(0)) as PDFDict
+    expect((note.get(PDFName.of('Contents')) as PDFHexString).decodeText()).toBe('Revisar este parágrafo')
+    expect(out.getPage(0).node.Annots()?.size() ?? 0).toBe(0)
+    expect(out.getPage(0).node.Contents()).toBeDefined()
   })
 })

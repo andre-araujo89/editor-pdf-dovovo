@@ -1,4 +1,5 @@
 import { degrees, PDFDocument } from 'pdf-lib'
+import { drawAnnotations, type Annotation } from './annotations'
 
 /** Um arquivo PDF aberto no editor. */
 export interface SourceFile {
@@ -90,7 +91,11 @@ export function parsePageRange(input: string, pageCount: number): number[] {
 }
 
 /** Monta um novo PDF com as páginas na ordem e rotação atuais. */
-export async function buildPdf(pages: PageItem[], sources: ReadonlyMap<string, SourceFile>): Promise<Uint8Array> {
+export async function buildPdf(
+  pages: PageItem[],
+  sources: ReadonlyMap<string, SourceFile>,
+  annotations: readonly Annotation[] = [],
+): Promise<Uint8Array> {
   const out = await PDFDocument.create()
   const loaded = new Map<string, PDFDocument>()
   for (const page of pages) {
@@ -105,6 +110,8 @@ export async function buildPdf(pages: PageItem[], sources: ReadonlyMap<string, S
     const base = copied.getRotation().angle
     copied.setRotation(degrees(normalizeRotation(base + page.rotation)))
     out.addPage(copied)
+    const anns = annotations.filter((a) => a.pageId === page.id)
+    if (anns.length) await drawAnnotations(out, copied, anns)
   }
   return out.save()
 }

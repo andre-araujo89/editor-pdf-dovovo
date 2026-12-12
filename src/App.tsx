@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AnnotationLayer, type DrawStyle } from './components/AnnotationLayer'
 import { PageCanvas } from './components/PageCanvas'
 import { RangeDialog } from './components/RangeDialog'
 import { SearchPanel } from './components/SearchPanel'
+import { TextDialog } from './components/TextDialog'
 import { Thumbnails } from './components/Thumbnails'
+import type { Annotation, Pt, Tool } from './lib/annotations'
 import {
   buildPdf,
   deletePages,
@@ -19,14 +22,46 @@ import { openForView, type PdfDoc } from './lib/pdfjs'
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
 
-type Dialog = { kind: 'extract' } | { kind: 'split' } | null
+type Dialog =
+  | { kind: 'extract' }
+  | { kind: 'split' }
+  | { kind: 'new-text'; type: 'text' | 'note'; pageId: string; at: Pt; rot: number }
+  | { kind: 'edit-text'; ann: Annotation & { type: 'text' | 'note' } }
+  | null
+
+interface Snapshot {
+  pages: PageItem[]
+  annots: Annotation[]
+}
+
+const TOOLS: { tool: Tool; label: string; title: string }[] = [
+  { tool: 'select', label: 'Selecionar', title: 'Selecionar e mover marcações' },
+  { tool: 'highlight', label: 'Destacar', title: 'Destacar uma área' },
+  { tool: 'underline', label: 'Sublinhar', title: 'Sublinhar' },
+  { tool: 'strike', label: 'Riscar', title: 'Tachar (riscar)' },
+  { tool: 'note', label: 'Nota', title: 'Nota de comentário' },
+  { tool: 'text', label: 'Texto', title: 'Caixa de texto' },
+  { tool: 'ink', label: 'Caneta', title: 'Desenho à mão livre' },
+  { tool: 'rect', label: 'Retângulo', title: 'Retângulo' },
+  { tool: 'ellipse', label: 'Elipse', title: 'Elipse' },
+  { tool: 'line', label: 'Linha', title: 'Linha' },
+  { tool: 'arrow', label: 'Seta', title: 'Seta' },
+]
+
+const COLORS = ['#ffeb3b', '#4caf50', '#03a9f4', '#e53935', '#9c27b0', '#000000']
+const HIGHLIGHTS: Tool[] = ['highlight']
 
 export default function App() {
   const [sources, setSources] = useState<Map<string, SourceFile>>(new Map())
   const [docs, setDocs] = useState<Map<string, PdfDoc>>(new Map())
-  const [pages, setPages] = useState<PageItem[]>([])
-  const [history, setHistory] = useState<PageItem[][]>([])
-  const [future, setFuture] = useState<PageItem[][]>([])
+  const [snap, setSnap] = useState<Snapshot>({ pages: [], annots: [] })
+  const { pages, annots } = snap
+  const [history, setHistory] = useState<Snapshot[]>([])
+  const [future, setFuture] = useState<Snapshot[]>([])
+  const [tool, setTool] = useState<Tool>('select')
+  const [style, setStyle] = useState<DrawStyle>({ color: '#e53935', width: 2, textSize: 14 })
+  const [highlightColor, setHighlightColor] = useState('#ffeb3b')
+  const [selectedAnn, setSelectedAnn] = useState<string | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [anchor, setAnchor] = useState<string | null>(null)
   const [current, setCurrent] = useState(0)
@@ -43,29 +78,41 @@ export default function App() {
 
   const hasDoc = pages.length > 0
 
-  /** Aplica uma mudança nas páginas guardando o estado anterior para Desfazer. */
-  const commit = useCallback(
-    (next: PageItem[]) => {
-      setHistory((h) => [...h.slice(-49), pages])
+  /** Aplica uma mudança guardando o estado anterior para Desfazer. */
+  const change = useCallback(
+    (next: Partial<Snapshot>) => {
+      setHistory((h) => [...h.slice(-99), snap])
       setFuture([])
-      setPages(next)
+      setSnap({ ...snap, ...next })
     },
-    [pages],
+    [snap],
   )
+  const commit = useCallback((next: PageItem[]) => change({ pages: next }), [change])
 
   const undo = useCallback(() => {
     if (history.length === 0) return
-    setFuture((f) => [pages, ...f])
-    setPages(history[history.length - 1])
+    setFuture((f) => [snap, ...f])
+    setSnap(history[history.length - 1])
     setHistory((h) => h.slice(0, -1))
-  }, [history, pages])
+  }, [history, snap])
 
   const redo = useCallback(() => {
     if (future.length === 0) return
-    setHistory((h) => [...h, pages])
-    setPages(future[0])
+    setHistory((h) => [...h, snap])
+    setSnap(future[0])
     setFuture((f) => f.slice(1))
-  }, [future, pages])
+  }, [future, snap])
+
+  const addAnn = useCallback((ann: Annotation) => change({ annots: [...annots, ann] }), [change, annots])
+  const updateAnn = useCallback((ann: Annotation) => change({ annots: annots.map((a) => (a.id === ann.id ? ann : a)) }), [change, annots])
+  const deleteAnn = useCallback(
+    (id: string) => {
+      change({ annots: annots.filter((a) => a.id !== id) })
+      setSelectedAnn(null)
+    },
+    [change, annots],
+  )
+  const drawStyle = HIGHLIGHTS.includes(tool) ? { ...style, color: highlightColor } : style
 
   async function loadFiles(files: File[]): Promise<{ srcs: SourceFile[]; views: [string, PdfDoc][] }> {
     const srcs: SourceFile[] = []
@@ -95,7 +142,8 @@ export default function App() {
       docs.forEach((d) => void d.loadingTask.destroy())
       setSources(new Map(srcs.map((s) => [s.id, s])))
       setDocs(new Map(views))
-      setPages(newPages)
+      setSnap({ pages: newPages, annots: [] })
+      setSelectedAnn(null)
       setHistory([])
       setFuture([])
       setSelected(new Set())
@@ -134,12 +182,12 @@ export default function App() {
     if (!hasDoc) return
     setStatus('Gerando PDF…')
     try {
-      downloadBytes(await buildPdf(pages, sources), `${title}.pdf`)
+      downloadBytes(await buildPdf(pages, sources, annots), `${title}.pdf`)
       setStatus('PDF salvo.')
     } catch (e) {
       setStatus(`Erro ao salvar: ${(e as Error).message}`)
     }
-  }, [hasDoc, pages, sources, title])
+  }, [hasDoc, pages, sources, annots, title])
 
   const goTo = useCallback(
     (index: number) => {
@@ -198,7 +246,7 @@ export default function App() {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const mod = e.ctrlKey || e.metaKey
-      const typing = e.target instanceof HTMLInputElement
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement
       if (mod && e.key.toLowerCase() === 'o') {
         e.preventDefault()
         openInput.current?.click()
@@ -215,13 +263,17 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === 'y' && !typing) {
         e.preventDefault()
         redo()
-      } else if (e.key === 'Delete' && !typing && hasDoc && !dialog) {
-        remove()
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && hasDoc && !dialog) {
+        if (selectedAnn) deleteAnn(selectedAnn)
+        else if (e.key === 'Delete') remove()
+      } else if (e.key === 'Escape' && !dialog) {
+        setTool('select')
+        setSelectedAnn(null)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [save, undo, redo, remove, hasDoc, dialog])
+  }, [save, undo, redo, remove, deleteAnn, selectedAnn, hasDoc, dialog])
 
   const zoomIndex = ZOOMS.indexOf(zoom)
 
@@ -337,6 +389,71 @@ export default function App() {
           }}
         />
       </header>
+      {hasDoc && (
+        <div className="toolbar tools" role="toolbar" aria-label="Comentários e desenho">
+          <div className="segmented">
+            {TOOLS.map((t) => (
+              <button
+                key={t.tool}
+                className={tool === t.tool ? 'active' : ''}
+                aria-pressed={tool === t.tool}
+                title={t.title}
+                onClick={() => {
+                  setTool(t.tool)
+                  setSelectedAnn(null)
+                }}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <div className="group">
+            <span className="muted">Cor</span>
+            {COLORS.map((c) => {
+              const current = HIGHLIGHTS.includes(tool) ? highlightColor : style.color
+              return (
+                <button
+                  key={c}
+                  className={`swatch${current === c ? ' active' : ''}`}
+                  style={{ background: c }}
+                  aria-label={`Cor ${c}`}
+                  onClick={() => {
+                    if (HIGHLIGHTS.includes(tool)) setHighlightColor(c)
+                    else setStyle({ ...style, color: c })
+                    const sel = annots.find((a) => a.id === selectedAnn)
+                    if (sel) updateAnn({ ...sel, color: c })
+                  }}
+                />
+              )
+            })}
+          </div>
+          <label className="group">
+            <span className="muted">Espessura</span>
+            <select value={style.width} onChange={(e) => setStyle({ ...style, width: Number(e.target.value) })}>
+              {[1, 2, 3, 5, 8].map((w) => (
+                <option key={w} value={w}>
+                  {w} pt
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="group">
+            <span className="muted">Fonte</span>
+            <select value={style.textSize} onChange={(e) => setStyle({ ...style, textSize: Number(e.target.value) })}>
+              {[8, 10, 12, 14, 18, 24, 32, 48].map((w) => (
+                <option key={w} value={w}>
+                  {w}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selectedAnn && (
+            <button className="danger" onClick={() => deleteAnn(selectedAnn)} title="Excluir marcação (Delete)">
+              Excluir marcação
+            </button>
+          )}
+        </div>
+      )}
 
       {hasDoc ? (
         <main className="workspace">
@@ -354,7 +471,13 @@ export default function App() {
               }}
             />
           </aside>
-          <section className="viewer" ref={viewRef}>
+          <section
+            className="viewer"
+            ref={viewRef}
+            onPointerDown={(e) => {
+              if (!(e.target as Element).closest('.ann')) setSelectedAnn(null)
+            }}
+          >
             {pages.map((p) => {
               const doc = docs.get(p.sourceId)
               return (
@@ -367,7 +490,27 @@ export default function App() {
                     else pageRefs.current.delete(p.id)
                   }}
                 >
-                  {doc && <PageCanvas doc={doc} sourceIndex={p.sourceIndex} rotation={p.rotation} scale={zoom * 1.25} />}
+                  {doc && (
+                    <PageCanvas doc={doc} sourceIndex={p.sourceIndex} rotation={p.rotation} scale={zoom * 1.25}>
+                      {(vp) => (
+                        <AnnotationLayer
+                          viewport={vp}
+                          pageId={p.id}
+                          annotations={annots.filter((a) => a.pageId === p.id)}
+                          tool={tool}
+                          style={drawStyle}
+                          selectedId={selectedAnn}
+                          onAdd={addAnn}
+                          onUpdate={updateAnn}
+                          onSelect={setSelectedAnn}
+                          onRequestText={(type, at, rot) => setDialog({ kind: 'new-text', type, pageId: p.id, at, rot })}
+                          onEdit={(ann) => {
+                            if (ann.type === 'text' || ann.type === 'note') setDialog({ kind: 'edit-text', ann })
+                          }}
+                        />
+                      )}
+                    </PageCanvas>
+                  )}
                 </div>
               )
             })}
@@ -402,7 +545,7 @@ export default function App() {
           onConfirm={(value) => {
             try {
               const picked = parsePageRange(value, pages.length).map((i) => pages[i])
-              void buildPdf(picked, sources).then((b) => downloadBytes(b, `${title}-paginas.pdf`))
+              void buildPdf(picked, sources, annots).then((b) => downloadBytes(b, `${title}-paginas.pdf`))
               setDialog(null)
               return null
             } catch (e) {
@@ -426,12 +569,41 @@ export default function App() {
             for (let i = 0; i < pages.length; i += n) parts.push(pages.slice(i, i + n))
             void (async () => {
               for (let i = 0; i < parts.length; i++) {
-                downloadBytes(await buildPdf(parts[i], sources), `${title}-parte${i + 1}.pdf`)
+                downloadBytes(await buildPdf(parts[i], sources, annots), `${title}-parte${i + 1}.pdf`)
               }
               setStatus(`${parts.length} arquivo(s) salvo(s).`)
             })()
             setDialog(null)
             return null
+          }}
+        />
+      )}
+      {dialog?.kind === 'new-text' && (
+        <TextDialog
+          title={dialog.type === 'note' ? 'Nova nota' : 'Nova caixa de texto'}
+          initial=""
+          onCancel={() => setDialog(null)}
+          onConfirm={(text) => {
+            const base = { id: newId('ann'), pageId: dialog.pageId, text }
+            if (dialog.type === 'note') addAnn({ ...base, type: 'note', color: '#ffd54f', at: dialog.at })
+            else addAnn({ ...base, type: 'text', color: style.color, at: dialog.at, size: style.textSize, rot: dialog.rot })
+            setDialog(null)
+          }}
+        />
+      )}
+
+      {dialog?.kind === 'edit-text' && (
+        <TextDialog
+          title={dialog.ann.type === 'note' ? 'Editar nota' : 'Editar texto'}
+          initial={dialog.ann.text}
+          onCancel={() => setDialog(null)}
+          onDelete={() => {
+            deleteAnn(dialog.ann.id)
+            setDialog(null)
+          }}
+          onConfirm={(text) => {
+            updateAnn({ ...dialog.ann, text })
+            setDialog(null)
           }}
         />
       )}

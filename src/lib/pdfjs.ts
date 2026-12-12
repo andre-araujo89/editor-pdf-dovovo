@@ -5,6 +5,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 export type PdfDoc = pdfjs.PDFDocumentProxy
 export type RenderTask = pdfjs.RenderTask
+export type PageViewport = pdfjs.PageViewport
 
 /** Abre um PDF para exibição. Usa uma cópia dos bytes, pois o PDF.js os transfere para o worker. */
 export async function openForView(bytes: Uint8Array): Promise<PdfDoc> {

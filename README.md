@@ -15,11 +15,15 @@ Tudo roda no seu computador: os arquivos não são enviados para nenhum servidor
 - **Dividir** o PDF em vários arquivos, a cada N páginas
 - Desfazer e refazer (`Ctrl+Z`, `Ctrl+Y`)
 - Salvar uma cópia (`Ctrl+S`)
+- Comentar e desenhar: destacar, sublinhar, riscar, notas, caixas de texto, caneta,
+  retângulo, elipse, linha e seta, com cores e espessuras. No modo **Selecionar** dá para
+  mover, recolorir, editar (duplo clique em texto ou nota) e excluir (`Delete`) as marcações.
+  Ao salvar, as notas viram comentários do PDF e o resto é aplicado na página.
 
 ## Próximas etapas
 
-1. Anotações: destaque, sublinhado, notas, caneta livre, formas
-2. Adicionar texto e imagens sobre a página e cobrir conteúdo com caixa branca
+1. Adicionar imagens sobre a página e cobrir conteúdo com caixa branca
+2. Destacar selecionando o texto, e marcações que continuam editáveis em outros leitores
 3. Preencher formulários e assinar (assinatura desenhada ou imagem)
 4. Aplicativo de desktop (Tauri) para Windows, macOS e Linux
 5. OCR, edição do texto original, assinatura digital com certificado, conversão para Word e imagem

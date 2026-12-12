@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import type { PdfDoc, RenderTask } from '../lib/pdfjs'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { PageViewport, PdfDoc, RenderTask } from '../lib/pdfjs'
 
 interface Props {
   doc: PdfDoc
@@ -10,6 +10,8 @@ interface Props {
   /** Se informado, reduz a escala para a página caber nesta largura e altura (em px). */
   fitBox?: number
   className?: string
+  /** Camada desenhada por cima da página, recebendo o viewport em pixels de tela. */
+  children?: (viewport: PageViewport) => ReactNode
 }
 
 function fit(base: { width: number; height: number }, scale: number, fitBox?: number): number {
@@ -18,11 +20,11 @@ function fit(base: { width: number; height: number }, scale: number, fitBox?: nu
 }
 
 /** Desenha uma página do PDF num canvas, só quando ela fica visível na tela. */
-export function PageCanvas({ doc, sourceIndex, rotation, scale, fitBox, className }: Props) {
+export function PageCanvas({ doc, sourceIndex, rotation, scale, fitBox, className, children }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null)
+  const [viewport, setViewport] = useState<PageViewport | null>(null)
 
   // Tamanho da página (rápido, sem desenhar) para reservar o espaço.
   useEffect(() => {
@@ -31,7 +33,7 @@ export function PageCanvas({ doc, sourceIndex, rotation, scale, fitBox, classNam
       if (cancelled) return
       const rot = (page.rotate + rotation) % 360
       const vp = page.getViewport({ scale: fit(page.getViewport({ scale: 1, rotation: rot }), scale, fitBox), rotation: rot })
-      setSize({ w: vp.width, h: vp.height })
+      setViewport(vp)
     })
     return () => {
       cancelled = true
@@ -72,9 +74,13 @@ export function PageCanvas({ doc, sourceIndex, rotation, scale, fitBox, classNam
     <div
       ref={boxRef}
       className={className}
-      style={size ? { width: size.w, height: size.h } : { width: 200 * scale, height: 260 * scale }}
+      style={{
+        position: 'relative',
+        ...(viewport ? { width: viewport.width, height: viewport.height } : { width: 200 * scale, height: 260 * scale }),
+      }}
     >
       <canvas ref={canvasRef} style={{ width: '100%', height: '100%', display: 'block' }} />
+      {viewport && children?.(viewport)}
     </div>
   )
 }

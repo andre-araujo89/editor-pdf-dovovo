@@ -1,0 +1,207 @@
+import {
+  BlendMode,
+  degrees,
+  PDFHexString,
+  PDFName,
+  rgb,
+  StandardFonts,
+  type PDFDocument,
+  type PDFFont,
+  type PDFPage,
+} from 'pdf-lib'
+
+/** Ponto no espaço de coordenadas do PDF (pontos, origem no canto inferior esquerdo da página sem rotação). */
+export type Pt = [number, number]
+
+export type Tool =
+  | 'select'
+  | 'highlight'
+  | 'underline'
+  | 'strike'
+  | 'rect'
+  | 'ellipse'
+  | 'line'
+  | 'arrow'
+  | 'ink'
+  | 'text'
+  | 'note'
+
+interface Base {
+  id: string
+  /** Página do documento em edição (PageItem.id) a que a marcação pertence. */
+  pageId: string
+  color: string
+}
+
+/** Marcações definidas por dois cantos opostos. */
+export interface BoxAnnotation extends Base {
+  type: 'highlight' | 'underline' | 'strike' | 'rect' | 'ellipse'
+  a: Pt
+  b: Pt
+  width: number
+}
+
+export interface LineAnnotation extends Base {
+  type: 'line' | 'arrow'
+  a: Pt
+  b: Pt
+  width: number
+}
+
+export interface InkAnnotation extends Base {
+  type: 'ink'
+  points: Pt[]
+  width: number
+}
+
+export interface TextAnnotation extends Base {
+  type: 'text'
+  at: Pt
+  text: string
+  size: number
+  /** Rotação total da página na tela quando o texto foi criado, para ele aparecer em pé. */
+  rot: number
+}
+
+export interface NoteAnnotation extends Base {
+  type: 'note'
+  at: Pt
+  text: string
+}
+
+export type Annotation = BoxAnnotation | LineAnnotation | InkAnnotation | TextAnnotation | NoteAnnotation
+
+export const NOTE_SIZE = 20
+export const TEXT_LINE_HEIGHT = 1.2
+
+export function boxOf(a: Pt, b: Pt): { x: number; y: number; w: number; h: number } {
+  const x = Math.min(a[0], b[0])
+  const y = Math.min(a[1], b[1])
+  return { x, y, w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) }
+}
+
+/** Desloca uma marcação (usado ao arrastá-la). */
+export function moveAnnotation(ann: Annotation, dx: number, dy: number): Annotation {
+  const mv = (p: Pt): Pt => [p[0] + dx, p[1] + dy]
+  switch (ann.type) {
+    case 'ink':
+      return { ...ann, points: ann.points.map(mv) }
+    case 'text':
+    case 'note':
+      return { ...ann, at: mv(ann.at) }
+    default:
+      return { ...ann, a: mv(ann.a), b: mv(ann.b) }
+  }
+}
+
+export function hexToRgb(hex: string) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex)
+  if (!m) return rgb(0, 0, 0)
+  return rgb(parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255)
+}
+
+/** Ponta da seta: dois segmentos a partir de `b`, voltados para `a`. */
+export function arrowHead(a: Pt, b: Pt, size: number): [Pt, Pt] {
+  const ang = Math.atan2(b[1] - a[1], b[0] - a[0])
+  const spread = Math.PI / 7
+  return [
+    [b[0] - size * Math.cos(ang - spread), b[1] - size * Math.sin(ang - spread)],
+    [b[0] - size * Math.cos(ang + spread), b[1] - size * Math.sin(ang + spread)],
+  ]
+}
+
+/** Troca caracteres que a fonte padrão (WinAnsi) não tem, para não quebrar o salvamento. */
+function safeText(font: PDFFont, text: string): string {
+  const supported = new Set(font.getCharacterSet())
+  return Array.from(text)
+    .map((ch) => (ch === '\n' || supported.has(ch.codePointAt(0)!) ? ch : '?'))
+    .join('')
+}
+
+/**
+ * Desenha as marcações na página. Notas viram anotações de comentário do PDF
+ * (aparecem como ícone em outros leitores); o resto é aplicado ao conteúdo da página.
+ */
+export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Annotation[]): Promise<void> {
+  let font: PDFFont | null = null
+  for (const ann of anns) {
+    const color = hexToRgb(ann.color)
+    switch (ann.type) {
+      case 'highlight': {
+        const r = boxOf(ann.a, ann.b)
+        page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color, opacity: 0.4, blendMode: BlendMode.Multiply })
+        break
+      }
+      case 'underline':
+      case 'strike': {
+        const r = boxOf(ann.a, ann.b)
+        const y = ann.type === 'underline' ? r.y : r.y + r.h / 2
+        page.drawLine({ start: { x: r.x, y }, end: { x: r.x + r.w, y }, thickness: ann.width, color })
+        break
+      }
+      case 'rect': {
+        const r = boxOf(ann.a, ann.b)
+        page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, borderColor: color, borderWidth: ann.width })
+        break
+      }
+      case 'ellipse': {
+        const r = boxOf(ann.a, ann.b)
+        page.drawEllipse({
+          x: r.x + r.w / 2,
+          y: r.y + r.h / 2,
+          xScale: r.w / 2,
+          yScale: r.h / 2,
+          borderColor: color,
+          borderWidth: ann.width,
+        })
+        break
+      }
+      case 'line':
+      case 'arrow': {
+        page.drawLine({ start: { x: ann.a[0], y: ann.a[1] }, end: { x: ann.b[0], y: ann.b[1] }, thickness: ann.width, color })
+        if (ann.type === 'arrow') {
+          for (const p of arrowHead(ann.a, ann.b, 6 + ann.width * 3)) {
+            page.drawLine({ start: { x: ann.b[0], y: ann.b[1] }, end: { x: p[0], y: p[1] }, thickness: ann.width, color })
+          }
+        }
+        break
+      }
+      case 'ink': {
+        if (ann.points.length < 2) break
+        // drawSvgPath usa y para baixo; invertendo o sinal ficamos no espaço do PDF.
+        const path = ann.points.map((p, i) => `${i ? 'L' : 'M'}${p[0]} ${-p[1]}`).join(' ')
+        page.drawSvgPath(path, { x: 0, y: 0, borderColor: color, borderWidth: ann.width, borderLineCap: 1 })
+        break
+      }
+      case 'text': {
+        font ??= await doc.embedFont(StandardFonts.Helvetica)
+        page.drawText(safeText(font, ann.text), {
+          x: ann.at[0],
+          y: ann.at[1],
+          size: ann.size,
+          font,
+          color,
+          lineHeight: ann.size * TEXT_LINE_HEIGHT,
+          rotate: degrees(ann.rot),
+        })
+        break
+      }
+      case 'note': {
+        const [x, y] = ann.at
+        const dict = doc.context.obj({
+          Type: 'Annot',
+          Subtype: 'Text',
+          Rect: [x, y - NOTE_SIZE, x + NOTE_SIZE, y],
+          Contents: PDFHexString.fromText(ann.text),
+          Name: 'Comment',
+          C: [color.red, color.green, color.blue],
+          F: 4,
+          Open: false,
+        })
+        dict.set(PDFName.of('M'), PDFHexString.fromText(new Date().toISOString()))
+        page.node.addAnnot(doc.context.register(dict))
+        break
+      }
+    }
+  }
+}
