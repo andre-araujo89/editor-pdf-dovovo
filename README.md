@@ -19,14 +19,17 @@ Tudo roda no seu computador: os arquivos não são enviados para nenhum servidor
   retângulo, elipse, linha e seta, com cores e espessuras. No modo **Selecionar** dá para
   mover, recolorir, editar (duplo clique em texto ou nota) e excluir (`Delete`) as marcações.
   Ao salvar, as notas viram comentários do PDF e o resto é aplicado na página.
+- Destacar, sublinhar e riscar encaixam nas linhas de texto quando você arrasta sobre ele
+- Inserir imagens (PNG, JPG, WebP, GIF, SVG…) clicando ou arrastando na página, e redimensionar pelo canto
+- **Cobrir** com caixa branca. Atenção: isso esconde o conteúdo, mas o texto por baixo continua no arquivo
+  (a remoção definitiva, tipo tarja, é uma etapa futura)
 
 ## Próximas etapas
 
-1. Adicionar imagens sobre a página e cobrir conteúdo com caixa branca
-2. Destacar selecionando o texto, e marcações que continuam editáveis em outros leitores
-3. Preencher formulários e assinar (assinatura desenhada ou imagem)
-4. Aplicativo de desktop (Tauri) para Windows, macOS e Linux
-5. OCR, edição do texto original, assinatura digital com certificado, conversão para Word e imagem
+1. Marcações que continuam editáveis em outros leitores e tarja definitiva (remove o texto)
+2. Preencher formulários e assinar (assinatura desenhada ou imagem)
+3. Aplicativo de desktop (Tauri) para Windows, macOS e Linux
+4. OCR, edição do texto original, assinatura digital com certificado, conversão para Word e imagem
 
 ## Como rodar
 

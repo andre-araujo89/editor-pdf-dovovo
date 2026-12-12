@@ -25,6 +25,8 @@ export type Tool =
   | 'ink'
   | 'text'
   | 'note'
+  | 'whiteout'
+  | 'image'
 
 interface Base {
   id: string
@@ -35,10 +37,22 @@ interface Base {
 
 /** Marcações definidas por dois cantos opostos. */
 export interface BoxAnnotation extends Base {
-  type: 'highlight' | 'underline' | 'strike' | 'rect' | 'ellipse'
+  type: 'highlight' | 'underline' | 'strike' | 'rect' | 'ellipse' | 'whiteout'
   a: Pt
   b: Pt
   width: number
+  /** Para marcações de texto: um retângulo por linha selecionada (a e b ficam como contorno geral). */
+  lines?: [Pt, Pt][]
+}
+
+export interface ImageAnnotation extends Base {
+  type: 'image'
+  a: Pt
+  b: Pt
+  /** Imagem em data URL (PNG ou JPEG). */
+  src: string
+  /** Rotação total da página na tela quando a imagem foi inserida, para ela aparecer em pé. */
+  rot: number
 }
 
 export interface LineAnnotation extends Base {
@@ -69,7 +83,12 @@ export interface NoteAnnotation extends Base {
   text: string
 }
 
-export type Annotation = BoxAnnotation | LineAnnotation | InkAnnotation | TextAnnotation | NoteAnnotation
+export type Annotation = BoxAnnotation | LineAnnotation | InkAnnotation | TextAnnotation | NoteAnnotation | ImageAnnotation
+
+/** Marcações que podem ser redimensionadas pelo canto. */
+export function isResizable(ann: Annotation): ann is BoxAnnotation | ImageAnnotation {
+  return ['rect', 'ellipse', 'whiteout', 'image'].includes(ann.type) || (ann.type === 'highlight' && !('lines' in ann && ann.lines))
+}
 
 export const NOTE_SIZE = 20
 export const TEXT_LINE_HEIGHT = 1.2
@@ -89,8 +108,12 @@ export function moveAnnotation(ann: Annotation, dx: number, dy: number): Annotat
     case 'text':
     case 'note':
       return { ...ann, at: mv(ann.at) }
-    default:
+    case 'line':
+    case 'arrow':
+    case 'image':
       return { ...ann, a: mv(ann.a), b: mv(ann.b) }
+    default:
+      return { ...ann, a: mv(ann.a), b: mv(ann.b), lines: ann.lines?.map(([p, q]) => [mv(p), mv(q)]) }
   }
 }
 
@@ -108,6 +131,30 @@ export function arrowHead(a: Pt, b: Pt, size: number): [Pt, Pt] {
     [b[0] - size * Math.cos(ang - spread), b[1] - size * Math.sin(ang - spread)],
     [b[0] - size * Math.cos(ang + spread), b[1] - size * Math.sin(ang + spread)],
   ]
+}
+
+export function dataUrlBytes(url: string): Uint8Array {
+  const bin = atob(url.slice(url.indexOf(',') + 1))
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+/**
+ * Onde desenhar uma imagem girada em `rot` graus para ela preencher o retângulo `r`.
+ * O pdf-lib gira no sentido anti-horário em torno do canto inferior esquerdo.
+ */
+export function imagePlacement(r: { x: number; y: number; w: number; h: number }, rot: number) {
+  switch (((rot % 360) + 360) % 360) {
+    case 90:
+      return { x: r.x + r.w, y: r.y, width: r.h, height: r.w, rotate: degrees(90) }
+    case 180:
+      return { x: r.x + r.w, y: r.y + r.h, width: r.w, height: r.h, rotate: degrees(180) }
+    case 270:
+      return { x: r.x, y: r.y + r.h, width: r.h, height: r.w, rotate: degrees(270) }
+    default:
+      return { x: r.x, y: r.y, width: r.w, height: r.h, rotate: degrees(0) }
+  }
 }
 
 /** Troca caracteres que a fonte padrão (WinAnsi) não tem, para não quebrar o salvamento. */
@@ -128,15 +175,31 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
     const color = hexToRgb(ann.color)
     switch (ann.type) {
       case 'highlight': {
-        const r = boxOf(ann.a, ann.b)
-        page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color, opacity: 0.4, blendMode: BlendMode.Multiply })
+        for (const [a, b] of ann.lines ?? [[ann.a, ann.b]]) {
+          const r = boxOf(a, b)
+          page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color, opacity: 0.4, blendMode: BlendMode.Multiply })
+        }
         break
       }
       case 'underline':
       case 'strike': {
+        for (const [a, b] of ann.lines ?? [[ann.a, ann.b]]) {
+          const r = boxOf(a, b)
+          const y = ann.type === 'underline' ? r.y + r.h * 0.12 : r.y + r.h * 0.45
+          page.drawLine({ start: { x: r.x, y }, end: { x: r.x + r.w, y }, thickness: ann.width, color })
+        }
+        break
+      }
+      case 'whiteout': {
         const r = boxOf(ann.a, ann.b)
-        const y = ann.type === 'underline' ? r.y : r.y + r.h / 2
-        page.drawLine({ start: { x: r.x, y }, end: { x: r.x + r.w, y }, thickness: ann.width, color })
+        page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color })
+        break
+      }
+      case 'image': {
+        const img = ann.src.startsWith('data:image/jpeg')
+          ? await doc.embedJpg(dataUrlBytes(ann.src))
+          : await doc.embedPng(dataUrlBytes(ann.src))
+        page.drawImage(img, imagePlacement(boxOf(ann.a, ann.b), ann.rot))
         break
       }
       case 'rect': {

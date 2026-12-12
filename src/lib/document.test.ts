@@ -9,7 +9,7 @@ import {
   rotatePages,
   type SourceFile,
 } from './document'
-import type { Annotation } from './annotations'
+import { imagePlacement, type Annotation } from './annotations'
 
 async function makePdf(widths: number[]): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
@@ -84,5 +84,37 @@ describe('buildPdf com marcações', () => {
     expect((note.get(PDFName.of('Contents')) as PDFHexString).decodeText()).toBe('Revisar este parágrafo')
     expect(out.getPage(0).node.Annots()?.size() ?? 0).toBe(0)
     expect(out.getPage(0).node.Contents()).toBeDefined()
+  })
+})
+
+describe('imagens e caixa branca', () => {
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
+  it('grava a imagem e a caixa branca na página', async () => {
+    const a = await source('a', [600])
+    const pages = pagesFromSource(a)
+    const anns: Annotation[] = [
+      { id: '1', pageId: pages[0].id, type: 'image', color: '#000', a: [100, 100], b: [300, 200], src: PNG, rot: 90 },
+      { id: '2', pageId: pages[0].id, type: 'whiteout', color: '#ffffff', a: [0, 0], b: [50, 50], width: 1 },
+      {
+        id: '3',
+        pageId: pages[0].id,
+        type: 'highlight',
+        color: '#ffeb3b',
+        a: [0, 0],
+        b: [100, 40],
+        width: 1,
+        lines: [[[0, 20], [100, 40]], [[0, 0], [60, 18]]],
+      },
+    ]
+    const bytes = await buildPdf(pages, new Map([[a.id, a]]), anns)
+    const out = await PDFDocument.load(bytes)
+    const xobjects = out.getPage(0).node.Resources()?.lookup(PDFName.of('XObject'), PDFDict)
+    expect(xobjects?.keys().length).toBe(1)
+  })
+  it('posiciona imagem girada preenchendo o retângulo', () => {
+    const r = { x: 10, y: 20, w: 100, h: 50 }
+    expect(imagePlacement(r, 90)).toMatchObject({ x: 110, y: 20, width: 50, height: 100 })
+    expect(imagePlacement(r, 270)).toMatchObject({ x: 10, y: 70, width: 50, height: 100 })
+    expect(imagePlacement(r, 0)).toMatchObject({ x: 10, y: 20, width: 100, height: 50 })
   })
 })

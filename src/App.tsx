@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AnnotationLayer, type DrawStyle } from './components/AnnotationLayer'
+import { AnnotationLayer, type DrawStyle, type PendingImage } from './components/AnnotationLayer'
 import { PageCanvas } from './components/PageCanvas'
 import { RangeDialog } from './components/RangeDialog'
 import { SearchPanel } from './components/SearchPanel'
@@ -18,7 +18,9 @@ import {
   type SourceFile,
 } from './lib/document'
 import { baseName, downloadBytes, readFile } from './lib/files'
-import { openForView, type PdfDoc } from './lib/pdfjs'
+import { openForView, pageTextBoxes, type PdfDoc } from './lib/pdfjs'
+import type { TextBox } from './lib/textSnap'
+import { loadImageFile } from './lib/images'
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
 
@@ -41,6 +43,8 @@ const TOOLS: { tool: Tool; label: string; title: string }[] = [
   { tool: 'strike', label: 'Riscar', title: 'Tachar (riscar)' },
   { tool: 'note', label: 'Nota', title: 'Nota de comentário' },
   { tool: 'text', label: 'Texto', title: 'Caixa de texto' },
+  { tool: 'image', label: 'Imagem', title: 'Inserir imagem: escolha o arquivo e clique ou arraste na página' },
+  { tool: 'whiteout', label: 'Cobrir', title: 'Caixa branca para cobrir conteúdo. O texto por baixo continua no arquivo.' },
   { tool: 'ink', label: 'Caneta', title: 'Desenho à mão livre' },
   { tool: 'rect', label: 'Retângulo', title: 'Retângulo' },
   { tool: 'ellipse', label: 'Elipse', title: 'Elipse' },
@@ -62,6 +66,29 @@ export default function App() {
   const [style, setStyle] = useState<DrawStyle>({ color: '#e53935', width: 2, textSize: 14 })
   const [highlightColor, setHighlightColor] = useState('#ffeb3b')
   const [selectedAnn, setSelectedAnn] = useState<string | null>(null)
+  const [pendingImage, setPendingImage] = useState<PendingImage | null>(null)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const textCache = useRef(new Map<string, Promise<TextBox[]>>())
+  const loaders = useRef(new Map<string, () => Promise<TextBox[]>>())
+
+  /** Função estável que carrega (uma vez) o texto de uma página de origem. */
+  function textLoader(sourceId: string, index: number): () => Promise<TextBox[]> {
+    const key = `${sourceId}:${index}`
+    let fn = loaders.current.get(key)
+    if (!fn) {
+      fn = () => {
+        let pr = textCache.current.get(key)
+        if (!pr) {
+          const doc = docs.get(sourceId)
+          pr = doc ? pageTextBoxes(doc, index) : Promise.resolve([])
+          textCache.current.set(key, pr)
+        }
+        return pr
+      }
+      loaders.current.set(key, fn)
+    }
+    return fn
+  }
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [anchor, setAnchor] = useState<string | null>(null)
   const [current, setCurrent] = useState(0)
@@ -378,6 +405,24 @@ export default function App() {
           }}
         />
         <input
+          ref={imageInput}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (!file) return
+            loadImageFile(file)
+              .then((img) => {
+                setPendingImage(img)
+                setTool('image')
+                setStatus('Clique na página para colocar a imagem, ou arraste para escolher o tamanho.')
+              })
+              .catch(() => setStatus(`Não foi possível abrir a imagem "${file.name}".`))
+          }}
+        />
+        <input
           ref={insertInput}
           type="file"
           accept="application/pdf,.pdf"
@@ -399,8 +444,9 @@ export default function App() {
                 aria-pressed={tool === t.tool}
                 title={t.title}
                 onClick={() => {
-                  setTool(t.tool)
                   setSelectedAnn(null)
+                  if (t.tool === 'image') imageInput.current?.click()
+                  else setTool(t.tool)
                 }}
               >
                 {t.label}
@@ -500,7 +546,17 @@ export default function App() {
                           tool={tool}
                           style={drawStyle}
                           selectedId={selectedAnn}
-                          onAdd={addAnn}
+                          onAdd={(ann) => {
+                            addAnn(ann)
+                            if (ann.type === 'image') {
+                              setPendingImage(null)
+                              setStatus(null)
+                              setTool('select')
+                              setSelectedAnn(ann.id)
+                            }
+                          }}
+                          pendingImage={tool === 'image' ? pendingImage : null}
+                          loadTextBoxes={textLoader(p.sourceId, p.sourceIndex)}
                           onUpdate={updateAnn}
                           onSelect={setSelectedAnn}
                           onRequestText={(type, at, rot) => setDialog({ kind: 'new-text', type, pageId: p.id, at, rot })}

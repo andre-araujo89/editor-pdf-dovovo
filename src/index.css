@@ -94,3 +94,5 @@ textarea { font: inherit; padding: 8px; border: 1px solid var(--line); border-ra
 .ann-layer.tool-select { pointer-events: none; }
 .ann-layer.tool-select .ann { pointer-events: all; }
 .ann.selected { filter: drop-shadow(0 0 2px var(--accent)) drop-shadow(0 0 2px var(--accent)); }
+.resize-handle { fill: white; stroke: var(--accent); stroke-width: 2; cursor: nwse-resize; pointer-events: all; }
+.ann-layer.tool-image { cursor: copy; }
