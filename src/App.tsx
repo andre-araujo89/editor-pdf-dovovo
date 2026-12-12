@@ -19,7 +19,8 @@ import {
   type PageItem,
   type SourceFile,
 } from './lib/document'
-import { baseName, downloadBytes, readFile } from './lib/files'
+import { baseName, readFile } from './lib/files'
+import { dirOf, filePaths, isDesktop, listenForOpenedFiles, saveFile, saveMany } from './lib/platform'
 import { openForView, pageTextBoxes, type PdfDoc } from './lib/pdfjs'
 import type { TextBox } from './lib/textSnap'
 import { loadImageFile } from './lib/images'
@@ -80,6 +81,8 @@ export default function App() {
   const [selectedAnn, setSelectedAnn] = useState<string | null>(null)
   const [pendingImage, setPendingImage] = useState<PendingImage | null>(null)
   const [forms, setForms] = useState<Map<string, FormInfo>>(new Map())
+  /** Pasta do arquivo aberto (desktop), usada como sugestão ao salvar. */
+  const [docDir, setDocDir] = useState<string | undefined>(undefined)
   const [formEdits, setFormEdits] = useState<Map<string, FormValues>>(new Map())
 
   function setFormValue(sourceId: string, field: string, value: FormValue) {
@@ -196,6 +199,8 @@ export default function App() {
       setSources(new Map(srcs.map((s) => [s.id, s])))
       setDocs(new Map(views))
       setForms(new Map(infos))
+      const path = filePaths.get(pdfs[0])
+      setDocDir(path ? dirOf(path) : undefined)
       setFormEdits(new Map())
       setSnap({ pages: newPages, annots: [] })
       setSelectedAnn(null)
@@ -242,12 +247,12 @@ export default function App() {
     if (!hasDoc) return
     setStatus('Gerando PDF…')
     try {
-      downloadBytes(await buildPdf(pages, sources, annots, formEdits), `${title}.pdf`)
-      setStatus('PDF salvo.')
+      const where = await saveFile(await buildPdf(pages, sources, annots, formEdits), `${title}.pdf`, docDir)
+      setStatus(where === null ? null : isDesktop ? `PDF salvo em ${where}` : 'PDF salvo.')
     } catch (e) {
       setStatus(`Erro ao salvar: ${(e as Error).message}`)
     }
-  }, [hasDoc, pages, sources, annots, formEdits, title])
+  }, [hasDoc, pages, sources, annots, formEdits, title, docDir])
 
   const goTo = useCallback(
     (index: number) => {
@@ -301,6 +306,24 @@ export default function App() {
     pageRefs.current.forEach((el) => obs.observe(el))
     return () => obs.disconnect()
   }, [pages, zoom])
+
+  // Arquivos usados para abrir o app (dois cliques num PDF ou "Abrir com").
+  const openRef = useRef(openFiles)
+  useEffect(() => {
+    openRef.current = openFiles
+  })
+  useEffect(() => {
+    let stop = () => {}
+    let cancelled = false
+    void listenForOpenedFiles((files) => void openRef.current(files, 'replace')).then((un) => {
+      if (cancelled) un()
+      else stop = un
+    })
+    return () => {
+      cancelled = true
+      stop()
+    }
+  }, [])
 
   // Atalhos de teclado.
   useEffect(() => {
@@ -651,7 +674,9 @@ export default function App() {
           onConfirm={(value) => {
             try {
               const picked = parsePageRange(value, pages.length).map((i) => pages[i])
-              void buildPdf(picked, sources, annots, formEdits).then((b) => downloadBytes(b, `${title}-paginas.pdf`))
+              void buildPdf(picked, sources, annots, formEdits)
+                .then((b) => saveFile(b, `${title}-paginas.pdf`, docDir))
+                .then((where) => where && setStatus('Páginas extraídas e salvas.'))
               setDialog(null)
               return null
             } catch (e) {
@@ -674,10 +699,12 @@ export default function App() {
             const parts: PageItem[][] = []
             for (let i = 0; i < pages.length; i += n) parts.push(pages.slice(i, i + n))
             void (async () => {
+              const files = []
               for (let i = 0; i < parts.length; i++) {
-                downloadBytes(await buildPdf(parts[i], sources, annots, formEdits), `${title}-parte${i + 1}.pdf`)
+                files.push({ name: `${title}-parte${i + 1}.pdf`, bytes: await buildPdf(parts[i], sources, annots, formEdits) })
               }
-              setStatus(`${parts.length} arquivo(s) salvo(s).`)
+              const where = await saveMany(files)
+              if (where) setStatus(`${parts.length} arquivo(s) salvo(s)${isDesktop ? ` em ${where}` : ''}.`)
             })()
             setDialog(null)
             return null
