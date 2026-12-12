@@ -1,0 +1,440 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { PageCanvas } from './components/PageCanvas'
+import { RangeDialog } from './components/RangeDialog'
+import { SearchPanel } from './components/SearchPanel'
+import { Thumbnails } from './components/Thumbnails'
+import {
+  buildPdf,
+  deletePages,
+  movePage,
+  newId,
+  pagesFromSource,
+  parsePageRange,
+  rotatePages,
+  type PageItem,
+  type SourceFile,
+} from './lib/document'
+import { baseName, downloadBytes, readFile } from './lib/files'
+import { openForView, type PdfDoc } from './lib/pdfjs'
+
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
+
+type Dialog = { kind: 'extract' } | { kind: 'split' } | null
+
+export default function App() {
+  const [sources, setSources] = useState<Map<string, SourceFile>>(new Map())
+  const [docs, setDocs] = useState<Map<string, PdfDoc>>(new Map())
+  const [pages, setPages] = useState<PageItem[]>([])
+  const [history, setHistory] = useState<PageItem[][]>([])
+  const [future, setFuture] = useState<PageItem[][]>([])
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [anchor, setAnchor] = useState<string | null>(null)
+  const [current, setCurrent] = useState(0)
+  const [zoom, setZoom] = useState(1)
+  const [title, setTitle] = useState('documento')
+  const [showSearch, setShowSearch] = useState(false)
+  const [dialog, setDialog] = useState<Dialog>(null)
+  const [status, setStatus] = useState<string | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const openInput = useRef<HTMLInputElement>(null)
+  const insertInput = useRef<HTMLInputElement>(null)
+  const viewRef = useRef<HTMLDivElement>(null)
+  const pageRefs = useRef(new Map<string, HTMLDivElement>())
+
+  const hasDoc = pages.length > 0
+
+  /** Aplica uma mudança nas páginas guardando o estado anterior para Desfazer. */
+  const commit = useCallback(
+    (next: PageItem[]) => {
+      setHistory((h) => [...h.slice(-49), pages])
+      setFuture([])
+      setPages(next)
+    },
+    [pages],
+  )
+
+  const undo = useCallback(() => {
+    if (history.length === 0) return
+    setFuture((f) => [pages, ...f])
+    setPages(history[history.length - 1])
+    setHistory((h) => h.slice(0, -1))
+  }, [history, pages])
+
+  const redo = useCallback(() => {
+    if (future.length === 0) return
+    setHistory((h) => [...h, pages])
+    setPages(future[0])
+    setFuture((f) => f.slice(1))
+  }, [future, pages])
+
+  async function loadFiles(files: File[]): Promise<{ srcs: SourceFile[]; views: [string, PdfDoc][] }> {
+    const srcs: SourceFile[] = []
+    const views: [string, PdfDoc][] = []
+    for (const file of files) {
+      try {
+        const bytes = await readFile(file)
+        const view = await openForView(bytes)
+        const src: SourceFile = { id: newId('src'), name: file.name, bytes, pageCount: view.numPages }
+        srcs.push(src)
+        views.push([src.id, view])
+      } catch {
+        setStatus(`Não foi possível abrir "${file.name}". O arquivo pode estar danificado ou protegido por senha.`)
+      }
+    }
+    return { srcs, views }
+  }
+
+  async function openFiles(files: File[], mode: 'replace' | 'append') {
+    const pdfs = files.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
+    if (pdfs.length === 0) return
+    setStatus('Abrindo…')
+    const { srcs, views } = await loadFiles(pdfs)
+    if (srcs.length === 0) return
+    const newPages = srcs.flatMap(pagesFromSource)
+    if (mode === 'replace' || !hasDoc) {
+      docs.forEach((d) => void d.loadingTask.destroy())
+      setSources(new Map(srcs.map((s) => [s.id, s])))
+      setDocs(new Map(views))
+      setPages(newPages)
+      setHistory([])
+      setFuture([])
+      setSelected(new Set())
+      setCurrent(0)
+      setTitle(baseName(srcs[0].name) + (srcs.length > 1 ? '-mesclado' : ''))
+    } else {
+      setSources((m) => new Map([...m, ...srcs.map((s) => [s.id, s] as const)]))
+      setDocs((m) => new Map([...m, ...views]))
+      // Insere depois da página atual.
+      const at = Math.min(current + 1, pages.length)
+      commit([...pages.slice(0, at), ...newPages, ...pages.slice(at)])
+    }
+    setStatus(`${srcs.length} arquivo(s) aberto(s), ${newPages.length} página(s).`)
+  }
+
+  const targetIds = useMemo(() => {
+    if (selected.size > 0) return selected
+    const p = pages[current]
+    return new Set(p ? [p.id] : [])
+  }, [selected, pages, current])
+
+  const rotate = useCallback((delta: number) => commit(rotatePages(pages, targetIds, delta)), [commit, pages, targetIds])
+
+  const remove = useCallback(() => {
+    if (targetIds.size === 0) return
+    if (targetIds.size >= pages.length) {
+      setStatus('Um PDF precisa de pelo menos uma página.')
+      return
+    }
+    commit(deletePages(pages, targetIds))
+    setSelected(new Set())
+    setCurrent((c) => Math.min(c, pages.length - targetIds.size - 1))
+  }, [commit, pages, targetIds])
+
+  const save = useCallback(async () => {
+    if (!hasDoc) return
+    setStatus('Gerando PDF…')
+    try {
+      downloadBytes(await buildPdf(pages, sources), `${title}.pdf`)
+      setStatus('PDF salvo.')
+    } catch (e) {
+      setStatus(`Erro ao salvar: ${(e as Error).message}`)
+    }
+  }, [hasDoc, pages, sources, title])
+
+  const goTo = useCallback(
+    (index: number) => {
+      const p = pages[index]
+      if (!p) return
+      setCurrent(index)
+      pageRefs.current.get(p.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    },
+    [pages],
+  )
+
+  function select(id: string, mode: 'single' | 'toggle' | 'range') {
+    if (mode === 'single') {
+      setSelected(new Set([id]))
+      setAnchor(id)
+    } else if (mode === 'toggle') {
+      setSelected((s) => {
+        const n = new Set(s)
+        if (n.has(id)) n.delete(id)
+        else n.add(id)
+        return n
+      })
+      setAnchor(id)
+    } else {
+      const a = pages.findIndex((p) => p.id === (anchor ?? id))
+      const b = pages.findIndex((p) => p.id === id)
+      const [lo, hi] = a < b ? [a, b] : [b, a]
+      setSelected(new Set(pages.slice(lo, hi + 1).map((p) => p.id)))
+    }
+  }
+
+  function selectionRange(): string {
+    const idx = pages.map((p, i) => (selected.has(p.id) ? i + 1 : 0)).filter(Boolean)
+    return idx.length ? idx.join(', ') : String(current + 1)
+  }
+
+  // Atualiza a página atual conforme a rolagem.
+  useEffect(() => {
+    const root = viewRef.current
+    if (!root) return
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const best = entries.filter((e) => e.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0]
+        if (best) {
+          const i = pages.findIndex((p) => p.id === (best.target as HTMLElement).dataset.page)
+          if (i >= 0) setCurrent(i)
+        }
+      },
+      { root, threshold: [0.25, 0.5, 0.75] },
+    )
+    pageRefs.current.forEach((el) => obs.observe(el))
+    return () => obs.disconnect()
+  }, [pages, zoom])
+
+  // Atalhos de teclado.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const mod = e.ctrlKey || e.metaKey
+      const typing = e.target instanceof HTMLInputElement
+      if (mod && e.key.toLowerCase() === 'o') {
+        e.preventDefault()
+        openInput.current?.click()
+      } else if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        void save()
+      } else if (mod && e.key.toLowerCase() === 'f' && hasDoc) {
+        e.preventDefault()
+        setShowSearch(true)
+      } else if (mod && e.key.toLowerCase() === 'z' && !typing) {
+        e.preventDefault()
+        if (e.shiftKey) redo()
+        else undo()
+      } else if (mod && e.key.toLowerCase() === 'y' && !typing) {
+        e.preventDefault()
+        redo()
+      } else if (e.key === 'Delete' && !typing && hasDoc && !dialog) {
+        remove()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [save, undo, redo, remove, hasDoc, dialog])
+
+  const zoomIndex = ZOOMS.indexOf(zoom)
+
+  return (
+    <div
+      className={`app${dragging ? ' dragging' : ''}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          setDragging(true)
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false)
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        setDragging(false)
+        void openFiles(Array.from(e.dataTransfer.files), hasDoc ? 'append' : 'replace')
+      }}
+    >
+      <header className="toolbar">
+        <span className="brand">Editor de PDF</span>
+        <div className="group">
+          <button onClick={() => openInput.current?.click()} title="Abrir (Ctrl+O)">
+            Abrir
+          </button>
+          <button onClick={() => void save()} disabled={!hasDoc} title="Salvar uma cópia (Ctrl+S)">
+            Salvar
+          </button>
+        </div>
+        <div className="group">
+          <button onClick={() => insertInput.current?.click()} disabled={!hasDoc} title="Juntar outro PDF depois da página atual">
+            Juntar PDF
+          </button>
+          <button onClick={() => setDialog({ kind: 'extract' })} disabled={!hasDoc} title="Salvar páginas escolhidas num novo PDF">
+            Extrair páginas
+          </button>
+          <button onClick={() => setDialog({ kind: 'split' })} disabled={!hasDoc} title="Dividir em vários PDFs">
+            Dividir
+          </button>
+        </div>
+        <div className="group">
+          <button onClick={() => rotate(-90)} disabled={!hasDoc} title="Girar para a esquerda">
+            ⟲
+          </button>
+          <button onClick={() => rotate(90)} disabled={!hasDoc} title="Girar para a direita">
+            ⟳
+          </button>
+          <button onClick={remove} disabled={!hasDoc} title="Excluir páginas (Delete)">
+            Excluir
+          </button>
+          <button onClick={undo} disabled={history.length === 0} title="Desfazer (Ctrl+Z)">
+            Desfazer
+          </button>
+          <button onClick={redo} disabled={future.length === 0} title="Refazer (Ctrl+Y)">
+            Refazer
+          </button>
+        </div>
+        <div className="group">
+          <button onClick={() => setZoom(ZOOMS[Math.max(0, zoomIndex - 1)])} disabled={!hasDoc || zoomIndex <= 0} title="Diminuir zoom">
+            −
+          </button>
+          <span className="zoom">{Math.round(zoom * 100)}%</span>
+          <button
+            onClick={() => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, zoomIndex + 1)])}
+            disabled={!hasDoc || zoomIndex >= ZOOMS.length - 1}
+            title="Aumentar zoom"
+          >
+            +
+          </button>
+        </div>
+        <div className="group">
+          <button onClick={() => setShowSearch((s) => !s)} disabled={!hasDoc} title="Buscar (Ctrl+F)">
+            Buscar
+          </button>
+          {hasDoc && (
+            <span className="pager">
+              Página{' '}
+              <input
+                type="number"
+                min={1}
+                max={pages.length}
+                value={current + 1}
+                onChange={(e) => goTo(Number(e.target.value) - 1)}
+                aria-label="Página atual"
+              />{' '}
+              de {pages.length}
+            </span>
+          )}
+        </div>
+        <input
+          ref={openInput}
+          type="file"
+          accept="application/pdf,.pdf"
+          multiple
+          hidden
+          onChange={(e) => {
+            void openFiles(Array.from(e.target.files ?? []), 'replace')
+            e.target.value = ''
+          }}
+        />
+        <input
+          ref={insertInput}
+          type="file"
+          accept="application/pdf,.pdf"
+          multiple
+          hidden
+          onChange={(e) => {
+            void openFiles(Array.from(e.target.files ?? []), 'append')
+            e.target.value = ''
+          }}
+        />
+      </header>
+
+      {hasDoc ? (
+        <main className="workspace">
+          <aside className="sidebar">
+            <Thumbnails
+              pages={pages}
+              docs={docs}
+              selected={selected}
+              current={current}
+              onSelect={select}
+              onOpen={goTo}
+              onMove={(from, to) => {
+                commit(movePage(pages, from, to))
+                setCurrent(to)
+              }}
+            />
+          </aside>
+          <section className="viewer" ref={viewRef}>
+            {pages.map((p) => {
+              const doc = docs.get(p.sourceId)
+              return (
+                <div
+                  key={p.id}
+                  data-page={p.id}
+                  className="page"
+                  ref={(el) => {
+                    if (el) pageRefs.current.set(p.id, el)
+                    else pageRefs.current.delete(p.id)
+                  }}
+                >
+                  {doc && <PageCanvas doc={doc} sourceIndex={p.sourceIndex} rotation={p.rotation} scale={zoom * 1.25} />}
+                </div>
+              )
+            })}
+          </section>
+          {showSearch && <SearchPanel pages={pages} docs={docs} onGo={goTo} onClose={() => setShowSearch(false)} />}
+        </main>
+      ) : (
+        <main className="empty">
+          <div>
+            <h1>Abra um PDF para começar</h1>
+            <p>Arraste arquivos PDF para cá ou clique em Abrir. Você pode abrir vários de uma vez para juntá-los.</p>
+            <button className="primary" onClick={() => openInput.current?.click()}>
+              Abrir PDF
+            </button>
+          </div>
+        </main>
+      )}
+
+      {status && (
+        <footer className="status" onClick={() => setStatus(null)}>
+          {status}
+        </footer>
+      )}
+
+      {dialog?.kind === 'extract' && (
+        <RangeDialog
+          title="Extrair páginas"
+          description='Quais páginas vão para o novo PDF? Ex.: "1-3, 5, 8-".'
+          initial={selectionRange()}
+          confirmLabel="Extrair e salvar"
+          onCancel={() => setDialog(null)}
+          onConfirm={(value) => {
+            try {
+              const picked = parsePageRange(value, pages.length).map((i) => pages[i])
+              void buildPdf(picked, sources).then((b) => downloadBytes(b, `${title}-paginas.pdf`))
+              setDialog(null)
+              return null
+            } catch (e) {
+              return (e as Error).message
+            }
+          }}
+        />
+      )}
+
+      {dialog?.kind === 'split' && (
+        <RangeDialog
+          title="Dividir PDF"
+          description="Dividir a cada quantas páginas? Cada parte é salva como um arquivo separado."
+          initial="1"
+          confirmLabel="Dividir e salvar"
+          onCancel={() => setDialog(null)}
+          onConfirm={(value) => {
+            const n = Number(value)
+            if (!Number.isInteger(n) || n < 1) return 'Digite um número inteiro a partir de 1.'
+            const parts: PageItem[][] = []
+            for (let i = 0; i < pages.length; i += n) parts.push(pages.slice(i, i + n))
+            void (async () => {
+              for (let i = 0; i < parts.length; i++) {
+                downloadBytes(await buildPdf(parts[i], sources), `${title}-parte${i + 1}.pdf`)
+              }
+              setStatus(`${parts.length} arquivo(s) salvo(s).`)
+            })()
+            setDialog(null)
+            return null
+          }}
+        />
+      )}
+    </div>
+  )
+}
