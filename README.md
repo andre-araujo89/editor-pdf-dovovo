@@ -25,8 +25,9 @@ Para gerar uma nova versão, rode o fluxo **Aplicativo** em *Actions* (botão *R
 - **Extrair páginas** para um novo PDF (ex.: `1-3, 5, 8-`)
 - **Dividir** o PDF em vários arquivos, a cada N páginas
 - **Editar texto**: clique em qualquer parágrafo ou linha da página e altere o que está escrito, direto na página,
-  como num editor de documentos. O novo texto usa fonte, tamanho e cor parecidos com os originais. Atenção: o texto
-  antigo fica escondido por baixo, não é apagado do arquivo
+  como num editor de documentos. O novo texto usa fonte, tamanho e cor parecidos com os originais, e o texto antigo
+  é apagado do arquivo. Quando não dá para apagar com segurança (texto dentro de objetos, fontes sem medidas),
+  o antigo é coberto com a cor do fundo
 - **Texto**: clique em qualquer lugar e digite (útil para preencher formulários que não têm campos)
 - Preencher formulários PDF (texto, caixas de seleção, opções e listas). Ao salvar o próprio arquivo, o
   formulário continua editável; ao juntar ou reorganizar páginas, os campos preenchidos viram texto fixo

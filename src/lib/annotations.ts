@@ -1,3 +1,4 @@
+import { removeTextInRects } from './contentStream'
 import { standardFontFor } from './fonts'
 import type { FontStyle } from './textBlocks'
 import { BlendMode, degrees, PDFHexString, PDFName, rgb, StandardFonts, type PDFDocument, type PDFFont, type PDFPage } from 'pdf-lib'
@@ -200,6 +201,16 @@ function safeText(font: PDFFont, text: string): string {
 export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Annotation[]): Promise<void> {
   let font: PDFFont | null = null
   const fonts = new Map<StandardFonts, PDFFont>()
+  // Primeiro apaga do conteúdo da página o texto original que foi editado
+  // (antes de qualquer desenho, que acrescenta conteúdo novo à página).
+  const needsCover = new Set<string>()
+  for (const ann of anns) {
+    if (ann.type !== 'textedit') continue
+    const r = boxOf(ann.cover[0], ann.cover[1])
+    const res = removeTextInRects(doc, page, [{ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }])
+    // Se algo ficou (texto dentro de objetos, fontes sem larguras), cobre também.
+    if (res.found === 0 || res.removed < res.found) needsCover.add(ann.id)
+  }
   for (const ann of anns) {
     const color = hexToRgb(ann.color)
     switch (ann.type) {
@@ -315,8 +326,10 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
         break
       }
       case 'textedit': {
-        const r = boxOf(ann.cover[0], ann.cover[1])
-        page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color: hexToRgb(ann.coverColor) })
+        if (needsCover.has(ann.id)) {
+          const r = boxOf(ann.cover[0], ann.cover[1])
+          page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color: hexToRgb(ann.coverColor) })
+        }
         const key = standardFontFor(ann.font)
         let f = fonts.get(key)
         if (!f) {
