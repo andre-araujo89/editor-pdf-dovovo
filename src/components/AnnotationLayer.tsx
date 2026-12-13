@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { cssFontFor, metricsFont, safeText } from '../lib/fonts'
+import { buildBlocks, wrapText, type FontStyle, type TextBlock } from '../lib/textBlocks'
+import { InlineTextEditor } from './InlineTextEditor'
 import {
   arrowHead,
   boxOf,
@@ -8,6 +11,8 @@ import {
   TEXT_LINE_HEIGHT,
   type Annotation,
   type Pt,
+  type TextAnnotation,
+  type TextEditAnnotation,
   type Tool,
 } from '../lib/annotations'
 import { newId } from '../lib/document'
@@ -21,6 +26,55 @@ export interface PendingImage {
 }
 
 const TEXT_TOOLS: Tool[] = ['highlight', 'underline', 'strike']
+/** Ferramentas que precisam conhecer o texto da página. */
+const NEEDS_TEXT: Tool[] = [...TEXT_TOOLS, 'edittext']
+
+/** Distância (em múltiplos do tamanho da letra) do topo da linha até a linha de base, por família, com entrelinha L. */
+const BASELINE_FROM_CENTER: Record<FontStyle['family'], number> = { sans: 0.3465, serif: 0.3375, mono: 0.2665 }
+
+const SANS: FontStyle = { family: 'sans', bold: false, italic: false }
+
+type Editor =
+  | { kind: 'block'; block: TextBlock; existing?: TextEditAnnotation; fg: string; bg: string; text: string; wrap: boolean }
+  | { kind: 'text'; anchor: Pt; existing?: TextAnnotation; text: string }
+
+/** Cor do texto (a mais distante do fundo) e do fundo (a mais comum) numa área do desenho da página. */
+function sampleColors(canvas: HTMLCanvasElement | null, box: { x: number; y: number; w: number; h: number }): { fg: string; bg: string } {
+  const fallback = { fg: '#000000', bg: '#ffffff' }
+  if (!canvas || !canvas.clientWidth) return fallback
+  const k = canvas.width / canvas.clientWidth
+  const x = Math.max(0, Math.floor(box.x * k))
+  const y = Math.max(0, Math.floor(box.y * k))
+  const w = Math.min(canvas.width - x, Math.ceil(box.w * k))
+  const h = Math.min(canvas.height - y, Math.ceil(box.h * k))
+  if (w <= 0 || h <= 0) return fallback
+  let data: Uint8ClampedArray
+  try {
+    data = canvas.getContext('2d')!.getImageData(x, y, w, h).data
+  } catch {
+    return fallback
+  }
+  const counts = new Map<number, number>()
+  for (let i = 0; i < data.length; i += 4) {
+    const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const bgKey = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0]
+  const bg = [(bgKey >> 10) << 3, ((bgKey >> 5) & 31) << 3, (bgKey & 31) << 3].map((c) => c + 4)
+  let best = 0
+  let fg = [0, 0, 0]
+  for (let i = 0; i < data.length; i += 4) {
+    const d = Math.abs(data[i] - bg[0]) + Math.abs(data[i + 1] - bg[1]) + Math.abs(data[i + 2] - bg[2])
+    if (d > best) {
+      best = d
+      fg = [data[i], data[i + 1], data[i + 2]]
+    }
+  }
+  const hex = (c: number[]) => '#' + c.map((v) => Math.min(255, v).toString(16).padStart(2, '0')).join('')
+  // Fundo quase branco vira branco puro.
+  const bgHex = bg.every((c) => c > 240) ? '#ffffff' : hex(bg)
+  return { fg: best > 120 ? hex(fg) : '#000000', bg: bgHex }
+}
 
 export interface DrawStyle {
   color: string
@@ -41,6 +95,7 @@ interface Props {
   /** Pede o texto de uma nova caixa de texto ou nota. */
   onRequestText: (kind: 'text' | 'note', at: Pt, rot: number) => void
   onEdit: (ann: Annotation) => void
+  onDelete: (id: string) => void
   /** Imagem escolhida, esperando o clique ou arraste que define onde ela fica. */
   pendingImage: PendingImage | null
   /** Texto da página, para encaixar destaques nas linhas. */
@@ -58,10 +113,13 @@ export function AnnotationLayer(props: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
   const [textBoxes, setTextBoxes] = useState<TextBox[] | null>(null)
+  const [editor, setEditor] = useState<Editor | null>(null)
+  const blocks = useMemo(() => (tool === 'edittext' && textBoxes ? buildBlocks(textBoxes) : []), [tool, textBoxes])
+  const wrapRef = useRef<HTMLDivElement>(null)
   const { loadTextBoxes } = props
 
   useEffect(() => {
-    if (TEXT_TOOLS.includes(tool) && !textBoxes) void loadTextBoxes().then(setTextBoxes)
+    if (NEEDS_TEXT.includes(tool) && !textBoxes) void loadTextBoxes().then(setTextBoxes)
   }, [tool, loadTextBoxes, textBoxes])
 
   function screenPoint(e: ReactPointerEvent | React.MouseEvent): [number, number] {
@@ -84,7 +142,7 @@ export function AnnotationLayer(props: Props) {
 
   /** Para destacar/sublinhar/riscar: encaixa o arraste nas linhas de texto, se houver. */
   function withSnap(ann: Annotation): Annotation {
-    if (!TEXT_TOOLS.includes(ann.type) || !('b' in ann) || !textBoxes) return ann
+    if (!TEXT_TOOLS.includes(ann.type as Tool) || !('b' in ann) || !textBoxes) return ann
     const lines = snapToText(textBoxes, ann.a, ann.b)
     if (lines.length === 0) return ann
     const xs = lines.flatMap(([p, q]) => [p[0], q[0]])
@@ -115,6 +173,22 @@ export function AnnotationLayer(props: Props) {
         const r = screenBoxOf(ann, viewport)
         svgRef.current!.setPointerCapture(e.pointerId)
         setDrag({ kind: 'resize', ann, fixed: fromScreen([r.x, r.y]) })
+      }
+      return
+    }
+    if (tool === 'edittext') {
+      e.preventDefault()
+      const ann = hitId ? annotations.find((a) => a.id === hitId) : undefined
+      if (ann?.type === 'textedit') {
+        openBlock(blockOfEdit(ann), ann.text, ann, ann.color, ann.coverColor, ann.wrap)
+        return
+      }
+      const idx = (e.target as Element).getAttribute('data-block')
+      if (idx !== null) {
+        const block = blocks[Number(idx)]
+        const r = blockScreenBox(block)
+        const { fg, bg } = sampleColors(wrapRef.current?.parentElement?.querySelector('canvas') ?? null, r)
+        openBlock(block, block.text, undefined, fg, bg, block.lines.length > 1)
       }
       return
     }
@@ -219,39 +293,185 @@ export function AnnotationLayer(props: Props) {
   const selected = found && isResizable(found) ? found : undefined
   const handle = selected ? screenBoxOf(selected, viewport) : null
 
+  const editingId = editor?.existing?.id
+  const visibleBlocks =
+    tool === 'edittext'
+      ? blocks.map((b, i) => ({ b, i })).filter(({ b }) => !annotations.some((a) => a.type === 'textedit' && insideCover(a, b)))
+      : []
+
   return (
-    <svg
-      ref={svgRef}
-      className={`ann-layer tool-${tool}`}
-      width={viewport.width}
-      height={viewport.height}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onClick={(e) => {
-        if (tool === 'text' || tool === 'note') props.onRequestText(tool, toPdf(e), viewport.rotation)
-      }}
-      onDoubleClick={(e) => {
-        const id = (e.target as Element).closest('[data-ann]')?.getAttribute('data-ann')
-        const ann = annotations.find((a) => a.id === id)
-        if (ann && (ann.type === 'text' || ann.type === 'note')) props.onEdit(ann)
-      }}
-    >
-      {shown.map((a) => (
-        <AnnotationShape key={a.id} ann={a} viewport={viewport} selected={a.id === selectedId} />
-      ))}
-      {handle && selected && (
-        <rect
-          className="resize-handle"
-          data-handle={selected.id}
-          x={handle.x + handle.w - 5}
-          y={handle.y + handle.h - 5}
-          width={10}
-          height={10}
+    <div ref={wrapRef} className={`ann-wrap tool-${tool}`}>
+      <svg
+        ref={svgRef}
+        className={`ann-layer tool-${tool}`}
+        width={viewport.width}
+        height={viewport.height}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onClick={(e) => {
+          if (tool === 'note') props.onRequestText(tool, toPdf(e), viewport.rotation)
+          if (tool === 'text' && !editor) setEditor({ kind: 'text', anchor: screenPoint(e) as Pt, text: '' })
+        }}
+        onDoubleClick={(e) => {
+          const id = (e.target as Element).closest('[data-ann]')?.getAttribute('data-ann')
+          const ann = annotations.find((a) => a.id === id)
+          if (ann?.type === 'text' && viewport.rotation === ann.rot) {
+            const [x, y] = v(ann.at)
+            const F = ann.size * viewport.scale
+            setEditor({ kind: 'text', anchor: [x, y - 0.6 * F - BASELINE_FROM_CENTER.sans * F], existing: ann, text: ann.text })
+          } else if (ann && (ann.type === 'text' || ann.type === 'note')) props.onEdit(ann)
+        }}
+      >
+        {shown
+          .filter((a) => a.id !== editingId)
+          .map((a) => (
+            <AnnotationShape key={a.id} ann={a} viewport={viewport} selected={a.id === selectedId} />
+          ))}
+        {visibleBlocks.map(({ b, i }) => {
+          const r = blockScreenBox(b)
+          return <rect key={i} className="text-block" data-block={i} x={r.x} y={r.y} width={r.w} height={r.h} />
+        })}
+        {handle && selected && (
+          <rect
+            className="resize-handle"
+            data-handle={selected.id}
+            x={handle.x + handle.w - 5}
+            y={handle.y + handle.h - 5}
+            width={10}
+            height={10}
+          />
+        )}
+      </svg>
+      {editor && (
+        <InlineTextEditor
+          key={editor.kind === 'block' ? `b${editor.block.x},${editor.block.baseline}` : `t${editor.anchor.join(',')}`}
+          value={editor.text}
+          wrap={editor.kind === 'block' && editor.wrap}
+          onChange={(text) => setEditor({ ...editor, text })}
+          onCancel={() => setEditor(null)}
+          onCommit={() => void commitEditor(editor)}
+          style={editorStyle(editor)}
         />
       )}
-    </svg>
+    </div>
   )
+
+  function v(p: Pt): Pt {
+    return viewport.convertToViewportPoint(p[0], p[1]) as Pt
+  }
+
+  function blockScreenBox(b: TextBlock) {
+    const [x1, y1] = v([b.x - 1, b.y1 + 1])
+    const [x2, y2] = v([b.x + b.width + 1, b.y0 - 1])
+    return { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) }
+  }
+
+  function openBlock(block: TextBlock, text: string, existing: TextEditAnnotation | undefined, fg: string, bg: string, wrap: boolean) {
+    setEditor({ kind: 'block', block, existing, fg, bg, text, wrap })
+  }
+
+  function editorStyle(ed: Editor): CSSProperties {
+    const s = viewport.scale
+    if (ed.kind === 'text') {
+      const F = (ed.existing?.size ?? style.textSize) * s
+      return {
+        left: ed.anchor[0],
+        top: ed.anchor[1],
+        minWidth: 120,
+        fontSize: F,
+        lineHeight: `${F * 1.2}px`,
+        color: ed.existing?.color ?? style.color,
+        background: 'rgba(255,255,255,0.7)',
+        ...cssFontFor(SANS),
+      }
+    }
+    const b = ed.block
+    const F = b.size * s
+    const L = (b.lines.length > 1 ? b.lineHeight : b.size * 1.2) * s
+    const [x, baseY] = v([b.x, b.baseline])
+    return {
+      left: x,
+      top: baseY - L / 2 - BASELINE_FROM_CENTER[b.font.family] * F,
+      width: ed.wrap ? b.width * s + 2 : undefined,
+      minWidth: b.width * s + 8,
+      fontSize: F,
+      lineHeight: `${L}px`,
+      color: ed.fg,
+      background: ed.bg,
+      ...cssFontFor(b.font),
+    }
+  }
+
+  async function commitEditor(ed: Editor) {
+    setEditor(null)
+    if (ed.kind === 'text') {
+      const text = ed.text.replace(/\s+$/, '')
+      if (ed.existing) {
+        if (!text) props.onDelete(ed.existing.id)
+        else if (text !== ed.existing.text) props.onUpdate({ ...ed.existing, text })
+        return
+      }
+      if (!text) return
+      const F = style.textSize * viewport.scale
+      const at = fromScreen([ed.anchor[0], ed.anchor[1] + 0.6 * F + BASELINE_FROM_CENTER.sans * F])
+      props.onAdd({ id: newId('ann'), pageId, type: 'text', color: style.color, at, text, size: style.textSize, rot: viewport.rotation })
+      return
+    }
+    const b = ed.block
+    const text = ed.text.replace(/\s+$/, '')
+    if (!ed.existing && text === b.text) return
+    if (ed.existing && text === ed.existing.text) return
+    const font = await metricsFont(b.font)
+    const measure = (t: string) => font.widthOfTextAtSize(safeText(font, t), b.size)
+    const lines = text ? (ed.wrap ? wrapText(text, measure, b.width + 0.5) : text.split('\n')) : []
+    const lineHeight = b.lines.length > 1 ? b.lineHeight : b.size * 1.2
+    const ann: TextEditAnnotation = {
+      id: ed.existing?.id ?? newId('ann'),
+      pageId,
+      type: 'textedit',
+      color: ed.fg,
+      coverColor: ed.bg,
+      cover: ed.existing?.cover ?? [
+        [b.x - 1, b.y0 - 1],
+        [b.x + b.width + 1, b.y1 + 1],
+      ],
+      at: [b.x, b.baseline],
+      width: b.width,
+      wrap: ed.wrap,
+      size: b.size,
+      lineHeight,
+      font: b.font,
+      text,
+      lines,
+    }
+    if (ed.existing) props.onUpdate(ann)
+    else props.onAdd(ann)
+  }
+}
+
+/** Reconstrói o bloco de texto a partir de uma edição já feita, para editar de novo. */
+function blockOfEdit(a: TextEditAnnotation): TextBlock {
+  const [p, q] = a.cover
+  return {
+    text: a.text,
+    lines: a.lines.length > 1 ? a.lines : [a.text],
+    x: a.at[0],
+    baseline: a.at[1],
+    width: a.width,
+    y0: Math.min(p[1], q[1]) + 1,
+    y1: Math.max(p[1], q[1]) - 1,
+    size: a.size,
+    lineHeight: a.lineHeight,
+    font: a.font,
+  }
+}
+
+function insideCover(a: TextEditAnnotation, b: TextBlock): boolean {
+  const cx = b.x + b.width / 2
+  const cy = (b.y0 + b.y1) / 2
+  const [p, q] = a.cover
+  return cx >= Math.min(p[0], q[0]) && cx <= Math.max(p[0], q[0]) && cy >= Math.min(p[1], q[1]) && cy <= Math.max(p[1], q[1])
 }
 
 type BoxTool = 'highlight' | 'underline' | 'strike' | 'rect' | 'ellipse' | 'whiteout'
@@ -403,6 +623,34 @@ function AnnotationShape({ ann, viewport, selected }: { ann: Annotation; viewpor
             </tspan>
           ))}
         </text>
+      )
+    }
+    case 'textedit': {
+      const [p, q] = ann.cover
+      const [x1, y1] = v(p)
+      const [x2, y2] = v(q)
+      const css = cssFontFor(ann.font)
+      return (
+        <g {...common}>
+          <rect x={Math.min(x1, x2)} y={Math.min(y1, y2)} width={Math.abs(x2 - x1)} height={Math.abs(y2 - y1)} fill={ann.coverColor} />
+          {ann.lines.map((line, i) => {
+            const [x, y] = v([ann.at[0], ann.at[1] - i * ann.lineHeight])
+            return (
+              <text
+                key={i}
+                transform={`translate(${x} ${y}) rotate(${viewport.rotation})`}
+                fill={ann.color}
+                fontSize={ann.size * s}
+                fontFamily={css.fontFamily}
+                fontWeight={css.fontWeight}
+                fontStyle={css.fontStyle}
+                style={{ whiteSpace: 'pre' }}
+              >
+                {line}
+              </text>
+            )
+          })}
+        </g>
       )
     }
     case 'note': {

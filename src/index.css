@@ -354,7 +354,7 @@ input[type='radio'].form-field {
 .form-field:disabled {
   opacity: 0.7;
 }
-.ann-layer:not(.tool-select) ~ .form-layer,
+.ann-wrap:not(.tool-select) ~ .form-layer,
 .form-layer.inactive {
   display: none;
 }
@@ -421,4 +421,44 @@ input[type='radio'].form-field {
   display: flex;
   gap: 6px;
   align-items: center;
+}
+.ann-wrap {
+  position: absolute;
+  inset: 0;
+}
+.ann-wrap.tool-select {
+  pointer-events: none;
+}
+.ann-layer.tool-edittext {
+  cursor: text;
+}
+.ann-layer.tool-text {
+  cursor: text;
+}
+.text-block {
+  fill: transparent;
+  stroke: #7aa2e8;
+  stroke-dasharray: 3 2;
+  stroke-width: 1;
+  cursor: text;
+}
+.text-block:hover {
+  fill: rgb(47 111 222 / 0.08);
+  stroke: var(--accent);
+}
+.ann-layer.tool-edittext .ann {
+  cursor: text;
+}
+.inline-editor {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: none;
+  outline: 1px dashed var(--accent);
+  outline-offset: 1px;
+  resize: none;
+  overflow: hidden;
+  box-sizing: content-box;
+  z-index: 2;
+  pointer-events: auto;
 }

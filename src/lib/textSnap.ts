@@ -9,6 +9,11 @@ export interface TextBox {
   /** Altura aproximada (tamanho da fonte). */
   height: number
   chars: number
+  /** O texto do trecho (usado pela edição de texto). */
+  str?: string
+  family?: 'sans' | 'serif' | 'mono'
+  bold?: boolean
+  italic?: boolean
 }
 
 interface Line {

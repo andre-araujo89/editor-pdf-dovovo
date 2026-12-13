@@ -35,7 +35,33 @@ export async function pageTextBoxes(doc: PdfDoc, index: number): Promise<TextBox
       width: it.width,
       height: it.height || Math.abs(d),
       chars: it.str.length,
+      str: it.str,
+      ...fontInfo(page, it.fontName, content.styles[it.fontName]?.fontFamily),
     })
   }
   return boxes
+}
+
+/** Família e estilo aproximados de uma fonte do PDF, pelo nome dela. */
+function fontInfo(
+  page: pdfjs.PDFPageProxy,
+  fontName: string,
+  fallback: string | undefined,
+): { family: 'sans' | 'serif' | 'mono'; bold: boolean; italic: boolean } {
+  let name = ''
+  try {
+    // O objeto da fonte só existe depois que a página foi desenhada pelo menos uma vez.
+    if (page.commonObjs.has(fontName)) name = String((page.commonObjs.get(fontName) as { name?: string })?.name ?? '')
+  } catch {
+    name = ''
+  }
+  const all = `${name} ${fallback ?? ''}`.toLowerCase()
+  const family = /mono|courier|consol/.test(all)
+    ? 'mono'
+    : /sans|arial|helvetica|calibri|verdana|segoe|roboto|tahoma/.test(all)
+      ? 'sans'
+      : /serif|times|georgia|garamond|cambria|book|roman/.test(all)
+        ? 'serif'
+        : 'sans'
+  return { family, bold: /bold|black|heavy|semibold|demi/.test(name.toLowerCase()), italic: /italic|oblique/.test(name.toLowerCase()) }
 }

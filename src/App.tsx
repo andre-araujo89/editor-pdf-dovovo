@@ -43,6 +43,7 @@ interface Snapshot {
 
 const TOOLS: { tool: Tool; label: string; title: string }[] = [
   { tool: 'select', label: 'Selecionar', title: 'Selecionar e mover marcações' },
+  { tool: 'edittext', label: 'Editar texto', title: 'Clique em qualquer texto da página para alterar o que está escrito' },
   { tool: 'highlight', label: 'Destacar', title: 'Destacar uma área' },
   { tool: 'underline', label: 'Sublinhar', title: 'Sublinhar' },
   { tool: 'strike', label: 'Riscar', title: 'Tachar (riscar)' },
@@ -618,6 +619,7 @@ export default function App() {
                             pendingImage={tool === 'image' ? pendingImage : null}
                             loadTextBoxes={textLoader(p.sourceId, p.sourceIndex)}
                             onUpdate={updateAnn}
+                            onDelete={deleteAnn}
                             onSelect={setSelectedAnn}
                             onRequestText={(type, at, rot) => setDialog({ kind: 'new-text', type, pageId: p.id, at, rot })}
                             onEdit={(ann) => {

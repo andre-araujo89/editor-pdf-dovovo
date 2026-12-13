@@ -1,3 +1,5 @@
+import { standardFontFor } from './fonts'
+import type { FontStyle } from './textBlocks'
 import { BlendMode, degrees, PDFHexString, PDFName, rgb, StandardFonts, type PDFDocument, type PDFFont, type PDFPage } from 'pdf-lib'
 
 /** Ponto no espaço de coordenadas do PDF (pontos, origem no canto inferior esquerdo da página sem rotação). */
@@ -17,6 +19,7 @@ export type Tool =
   | 'note'
   | 'whiteout'
   | 'image'
+  | 'edittext'
 
 interface Base {
   id: string
@@ -73,7 +76,34 @@ export interface NoteAnnotation extends Base {
   text: string
 }
 
-export type Annotation = BoxAnnotation | LineAnnotation | InkAnnotation | TextAnnotation | NoteAnnotation | ImageAnnotation
+/** Texto original da página substituído: cobre o trecho antigo e escreve o novo no lugar. */
+export interface TextEditAnnotation extends Base {
+  type: 'textedit'
+  /** Área do texto original que fica coberta. */
+  cover: [Pt, Pt]
+  coverColor: string
+  /** Início da linha de base da primeira linha. */
+  at: Pt
+  /** Largura do parágrafo, para quebrar as linhas. */
+  width: number
+  /** Se as linhas quebram pela largura (parágrafo) ou só no Enter (linha solta). */
+  wrap: boolean
+  size: number
+  lineHeight: number
+  font: FontStyle
+  text: string
+  /** Linhas já quebradas, iguais na tela e no PDF salvo. */
+  lines: string[]
+}
+
+export type Annotation =
+  | BoxAnnotation
+  | LineAnnotation
+  | InkAnnotation
+  | TextAnnotation
+  | NoteAnnotation
+  | ImageAnnotation
+  | TextEditAnnotation
 
 /** Marcações que podem ser redimensionadas pelo canto. */
 export function isResizable(ann: Annotation): ann is BoxAnnotation | ImageAnnotation {
@@ -98,6 +128,9 @@ export function moveAnnotation(ann: Annotation, dx: number, dy: number): Annotat
     case 'text':
     case 'note':
       return { ...ann, at: mv(ann.at) }
+    case 'textedit':
+      // O texto editado fica no lugar do original.
+      return ann
     case 'line':
     case 'arrow':
     case 'image':
@@ -107,7 +140,7 @@ export function moveAnnotation(ann: Annotation, dx: number, dy: number): Annotat
         ...ann,
         a: mv(ann.a),
         b: mv(ann.b),
-        lines: ann.lines?.map(([p, q]) => [mv(p), mv(q)]),
+        lines: ann.lines?.map(([p, q]) => [mv(p), mv(q)] as [Pt, Pt]),
       }
   }
 }
@@ -166,6 +199,7 @@ function safeText(font: PDFFont, text: string): string {
  */
 export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Annotation[]): Promise<void> {
   let font: PDFFont | null = null
+  const fonts = new Map<StandardFonts, PDFFont>()
   for (const ann of anns) {
     const color = hexToRgb(ann.color)
     switch (ann.type) {
@@ -277,6 +311,21 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
           color,
           lineHeight: ann.size * TEXT_LINE_HEIGHT,
           rotate: degrees(ann.rot),
+        })
+        break
+      }
+      case 'textedit': {
+        const r = boxOf(ann.cover[0], ann.cover[1])
+        page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color: hexToRgb(ann.coverColor) })
+        const key = standardFontFor(ann.font)
+        let f = fonts.get(key)
+        if (!f) {
+          f = await doc.embedFont(key)
+          fonts.set(key, f)
+        }
+        const ff = f
+        ann.lines.forEach((line, i) => {
+          page.drawText(safeText(ff, line), { x: ann.at[0], y: ann.at[1] - i * ann.lineHeight, size: ann.size, font: ff, color })
         })
         break
       }
