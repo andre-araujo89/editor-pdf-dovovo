@@ -1,14 +1,7 @@
-import {
-  BlendMode,
-  degrees,
-  PDFHexString,
-  PDFName,
-  rgb,
-  StandardFonts,
-  type PDFDocument,
-  type PDFFont,
-  type PDFPage,
-} from 'pdf-lib'
+import { removeTextInRects } from './contentStream'
+import { standardFontFor } from './fonts'
+import type { FontStyle } from './textBlocks'
+import { BlendMode, degrees, PDFHexString, PDFName, rgb, StandardFonts, type PDFDocument, type PDFFont, type PDFPage } from 'pdf-lib'
 
 /** Ponto no espaço de coordenadas do PDF (pontos, origem no canto inferior esquerdo da página sem rotação). */
 export type Pt = [number, number]
@@ -27,6 +20,7 @@ export type Tool =
   | 'note'
   | 'whiteout'
   | 'image'
+  | 'edittext'
 
 interface Base {
   id: string
@@ -83,7 +77,34 @@ export interface NoteAnnotation extends Base {
   text: string
 }
 
-export type Annotation = BoxAnnotation | LineAnnotation | InkAnnotation | TextAnnotation | NoteAnnotation | ImageAnnotation
+/** Texto original da página substituído: cobre o trecho antigo e escreve o novo no lugar. */
+export interface TextEditAnnotation extends Base {
+  type: 'textedit'
+  /** Área do texto original que fica coberta. */
+  cover: [Pt, Pt]
+  coverColor: string
+  /** Início da linha de base da primeira linha. */
+  at: Pt
+  /** Largura do parágrafo, para quebrar as linhas. */
+  width: number
+  /** Se as linhas quebram pela largura (parágrafo) ou só no Enter (linha solta). */
+  wrap: boolean
+  size: number
+  lineHeight: number
+  font: FontStyle
+  text: string
+  /** Linhas já quebradas, iguais na tela e no PDF salvo. */
+  lines: string[]
+}
+
+export type Annotation =
+  | BoxAnnotation
+  | LineAnnotation
+  | InkAnnotation
+  | TextAnnotation
+  | NoteAnnotation
+  | ImageAnnotation
+  | TextEditAnnotation
 
 /** Marcações que podem ser redimensionadas pelo canto. */
 export function isResizable(ann: Annotation): ann is BoxAnnotation | ImageAnnotation {
@@ -108,12 +129,20 @@ export function moveAnnotation(ann: Annotation, dx: number, dy: number): Annotat
     case 'text':
     case 'note':
       return { ...ann, at: mv(ann.at) }
+    case 'textedit':
+      // O texto editado fica no lugar do original.
+      return ann
     case 'line':
     case 'arrow':
     case 'image':
       return { ...ann, a: mv(ann.a), b: mv(ann.b) }
     default:
-      return { ...ann, a: mv(ann.a), b: mv(ann.b), lines: ann.lines?.map(([p, q]) => [mv(p), mv(q)]) }
+      return {
+        ...ann,
+        a: mv(ann.a),
+        b: mv(ann.b),
+        lines: ann.lines?.map(([p, q]) => [mv(p), mv(q)] as [Pt, Pt]),
+      }
   }
 }
 
@@ -171,13 +200,32 @@ function safeText(font: PDFFont, text: string): string {
  */
 export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Annotation[]): Promise<void> {
   let font: PDFFont | null = null
+  const fonts = new Map<StandardFonts, PDFFont>()
+  // Primeiro apaga do conteúdo da página o texto original que foi editado
+  // (antes de qualquer desenho, que acrescenta conteúdo novo à página).
+  const needsCover = new Set<string>()
+  for (const ann of anns) {
+    if (ann.type !== 'textedit') continue
+    const r = boxOf(ann.cover[0], ann.cover[1])
+    const res = removeTextInRects(doc, page, [{ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }])
+    // Se algo ficou (texto dentro de objetos, fontes sem larguras), cobre também.
+    if (res.found === 0 || res.removed < res.found) needsCover.add(ann.id)
+  }
   for (const ann of anns) {
     const color = hexToRgb(ann.color)
     switch (ann.type) {
       case 'highlight': {
         for (const [a, b] of ann.lines ?? [[ann.a, ann.b]]) {
           const r = boxOf(a, b)
-          page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color, opacity: 0.4, blendMode: BlendMode.Multiply })
+          page.drawRectangle({
+            x: r.x,
+            y: r.y,
+            width: r.w,
+            height: r.h,
+            color,
+            opacity: 0.4,
+            blendMode: BlendMode.Multiply,
+          })
         }
         break
       }
@@ -186,7 +234,12 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
         for (const [a, b] of ann.lines ?? [[ann.a, ann.b]]) {
           const r = boxOf(a, b)
           const y = ann.type === 'underline' ? r.y + r.h * 0.12 : r.y + r.h * 0.45
-          page.drawLine({ start: { x: r.x, y }, end: { x: r.x + r.w, y }, thickness: ann.width, color })
+          page.drawLine({
+            start: { x: r.x, y },
+            end: { x: r.x + r.w, y },
+            thickness: ann.width,
+            color,
+          })
         }
         break
       }
@@ -204,7 +257,14 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
       }
       case 'rect': {
         const r = boxOf(ann.a, ann.b)
-        page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, borderColor: color, borderWidth: ann.width })
+        page.drawRectangle({
+          x: r.x,
+          y: r.y,
+          width: r.w,
+          height: r.h,
+          borderColor: color,
+          borderWidth: ann.width,
+        })
         break
       }
       case 'ellipse': {
@@ -221,10 +281,20 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
       }
       case 'line':
       case 'arrow': {
-        page.drawLine({ start: { x: ann.a[0], y: ann.a[1] }, end: { x: ann.b[0], y: ann.b[1] }, thickness: ann.width, color })
+        page.drawLine({
+          start: { x: ann.a[0], y: ann.a[1] },
+          end: { x: ann.b[0], y: ann.b[1] },
+          thickness: ann.width,
+          color,
+        })
         if (ann.type === 'arrow') {
           for (const p of arrowHead(ann.a, ann.b, 6 + ann.width * 3)) {
-            page.drawLine({ start: { x: ann.b[0], y: ann.b[1] }, end: { x: p[0], y: p[1] }, thickness: ann.width, color })
+            page.drawLine({
+              start: { x: ann.b[0], y: ann.b[1] },
+              end: { x: p[0], y: p[1] },
+              thickness: ann.width,
+              color,
+            })
           }
         }
         break
@@ -233,7 +303,13 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
         if (ann.points.length < 2) break
         // drawSvgPath usa y para baixo; invertendo o sinal ficamos no espaço do PDF.
         const path = ann.points.map((p, i) => `${i ? 'L' : 'M'}${p[0]} ${-p[1]}`).join(' ')
-        page.drawSvgPath(path, { x: 0, y: 0, borderColor: color, borderWidth: ann.width, borderLineCap: 1 })
+        page.drawSvgPath(path, {
+          x: 0,
+          y: 0,
+          borderColor: color,
+          borderWidth: ann.width,
+          borderLineCap: 1,
+        })
         break
       }
       case 'text': {
@@ -246,6 +322,23 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
           color,
           lineHeight: ann.size * TEXT_LINE_HEIGHT,
           rotate: degrees(ann.rot),
+        })
+        break
+      }
+      case 'textedit': {
+        if (needsCover.has(ann.id)) {
+          const r = boxOf(ann.cover[0], ann.cover[1])
+          page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color: hexToRgb(ann.coverColor) })
+        }
+        const key = standardFontFor(ann.font)
+        let f = fonts.get(key)
+        if (!f) {
+          f = await doc.embedFont(key)
+          fonts.set(key, f)
+        }
+        const ff = f
+        ann.lines.forEach((line, i) => {
+          page.drawText(safeText(ff, line), { x: ann.at[0], y: ann.at[1] - i * ann.lineHeight, size: ann.size, font: ff, color })
         })
         break
       }

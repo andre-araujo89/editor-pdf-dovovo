@@ -3,6 +3,17 @@
 Editor de PDF original, de código aberto, para ler, organizar e editar documentos PDF.
 Tudo roda no seu computador: os arquivos não são enviados para nenhum servidor.
 
+## Instalar
+
+Baixe o instalador na página [Releases](../../releases) do repositório:
+
+- **Windows**: o arquivo que termina em `-setup.exe`. Depois de instalado, os PDFs podem ser abertos com
+  dois cliques (escolha "Editor de PDF" em *Abrir com* e marque para usar sempre).
+- **macOS**: o arquivo `.dmg`.
+- **Linux**: o `.deb` ou o `.AppImage`.
+
+Para gerar uma nova versão, rode o fluxo **Aplicativo** em *Actions* (botão *Run workflow*).
+
 ## O que já faz
 
 - Abrir um ou vários PDFs (botão **Abrir**, `Ctrl+O`, ou arrastando os arquivos para a janela)
@@ -13,6 +24,15 @@ Tudo roda no seu computador: os arquivos não são enviados para nenhum servidor
 - Girar e excluir páginas (selecione várias com `Ctrl` ou `Shift`)
 - **Extrair páginas** para um novo PDF (ex.: `1-3, 5, 8-`)
 - **Dividir** o PDF em vários arquivos, a cada N páginas
+- **Editar texto**: clique em qualquer parágrafo ou linha da página e altere o que está escrito, direto na página,
+  como num editor de documentos. O novo texto usa fonte, tamanho e cor parecidos com os originais, e o texto antigo
+  é apagado do arquivo. Quando não dá para apagar com segurança (texto dentro de objetos, fontes sem medidas),
+  o antigo é coberto com a cor do fundo
+- **Texto**: clique em qualquer lugar e digite (útil para preencher formulários que não têm campos)
+- Preencher formulários PDF (texto, caixas de seleção, opções e listas). Ao salvar o próprio arquivo, o
+  formulário continua editável; ao juntar ou reorganizar páginas, os campos preenchidos viram texto fixo
+- **Assinar**: desenhe, digite ou use a imagem da sua assinatura, e guarde para usar de novo.
+  É uma assinatura visual, não uma assinatura digital com certificado
 - Desfazer e refazer (`Ctrl+Z`, `Ctrl+Y`)
 - Salvar uma cópia (`Ctrl+S`)
 - Comentar e desenhar: destacar, sublinhar, riscar, notas, caixas de texto, caneta,
@@ -27,9 +47,7 @@ Tudo roda no seu computador: os arquivos não são enviados para nenhum servidor
 ## Próximas etapas
 
 1. Marcações que continuam editáveis em outros leitores e tarja definitiva (remove o texto)
-2. Preencher formulários e assinar (assinatura desenhada ou imagem)
-3. Aplicativo de desktop (Tauri) para Windows, macOS e Linux
-4. OCR, edição do texto original, assinatura digital com certificado, conversão para Word e imagem
+2. OCR, edição do texto original, assinatura digital com certificado, conversão para Word e imagem
 
 ## Como rodar
 
@@ -39,8 +57,14 @@ Requer [Node.js](https://nodejs.org) 22 ou mais novo.
 npm install
 npm run dev      # abre em http://localhost:5173
 npm test         # testes
-npm run build    # gera a versão final em dist/
+npm run build    # gera a versão web em dist/
+npm run app      # abre como aplicativo de desktop (precisa do Rust)
+npm run app:build  # gera o instalador do seu sistema em src-tauri/target/release/bundle/
 ```
+
+O aplicativo de desktop usa [Tauri](https://tauri.app). Para compilar localmente instale o
+[Rust](https://www.rust-lang.org/tools/install) e, no Linux, as
+[dependências do sistema](https://v2.tauri.app/start/prerequisites/).
 
 ## Tecnologia
 

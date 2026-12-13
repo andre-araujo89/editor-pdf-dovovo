@@ -1,0 +1,92 @@
+# Gera os instaladores do aplicativo de desktop.
+# - Em pull requests: compila para Windows, macOS e Linux e guarda os instaladores como artefatos.
+# - Ao rodar manualmente (Actions > Aplicativo > Run workflow) ou ao criar uma tag v*:
+#   publica uma versão (Release) com os instaladores para download.
+name: Aplicativo
+
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  instaladores:
+    needs: testes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - plataforma: windows-latest
+            nome: windows
+            args: ''
+          - plataforma: macos-latest
+            nome: macos
+            args: '--target universal-apple-darwin'
+          - plataforma: ubuntu-22.04
+            nome: linux
+            args: ''
+    runs-on: ${{ matrix.plataforma }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependências do Linux
+        if: matrix.nome == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.nome == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - run: npm ci
+
+      - name: Compilar e publicar
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: ${{ matrix.args }}
+          tagName: ${{ github.event_name != 'pull_request' && 'v__VERSION__' || '' }}
+          releaseName: ${{ github.event_name != 'pull_request' && 'Editor de PDF v__VERSION__' || '' }}
+          releaseBody: 'Baixe o instalador do seu sistema na lista abaixo. Windows: arquivo terminado em -setup.exe.'
+          releaseDraft: false
+          prerelease: false
+
+      - name: Guardar instaladores
+        uses: actions/upload-artifact@v4
+        with:
+          name: instaladores-${{ matrix.nome }}
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: ignore

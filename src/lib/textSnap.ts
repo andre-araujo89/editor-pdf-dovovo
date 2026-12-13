@@ -9,6 +9,11 @@ export interface TextBox {
   /** Altura aproximada (tamanho da fonte). */
   height: number
   chars: number
+  /** O texto do trecho (usado pela edição de texto). */
+  str?: string
+  family?: 'sans' | 'serif' | 'mono'
+  bold?: boolean
+  italic?: boolean
 }
 
 interface Line {
@@ -77,7 +82,11 @@ export function snapToText(boxes: TextBox[], start: Pt, end: Pt): [Pt, Pt][] {
       x1 = bottom[0]
     }
     const clip = clipLine(line, x0, x1)
-    if (clip) out.push([[clip[0], line.y0], [clip[1], line.y1]])
+    if (clip)
+      out.push([
+        [clip[0], line.y0],
+        [clip[1], line.y1],
+      ])
   })
   return out
 }
