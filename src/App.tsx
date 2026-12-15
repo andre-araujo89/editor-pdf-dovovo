@@ -7,6 +7,7 @@ import { SearchPanel } from './components/SearchPanel'
 import { SignatureDialog } from './components/SignatureDialog'
 import { TextDialog } from './components/TextDialog'
 import { Thumbnails } from './components/Thumbnails'
+import logo from './assets/logo.svg'
 import type { Annotation, Pt, Tool } from './lib/annotations'
 import {
   buildPdf,
@@ -20,7 +21,7 @@ import {
   type SourceFile,
 } from './lib/document'
 import { baseName, readFile } from './lib/files'
-import { dirOf, filePaths, isDesktop, listenForOpenedFiles, saveFile, saveMany } from './lib/platform'
+import { dirOf, filePaths, isDesktop, listenForOpenedFiles, saveFile, saveMany, setWindowTitle } from './lib/platform'
 import { openForView, pageTextBoxes, type PdfDoc } from './lib/pdfjs'
 import type { TextBox } from './lib/textSnap'
 import { loadImageFile } from './lib/images'
@@ -290,6 +291,11 @@ export default function App() {
     return idx.length ? idx.join(', ') : String(current + 1)
   }
 
+  // Nome do arquivo no título da janela e na barra de tarefas.
+  useEffect(() => {
+    setWindowTitle(hasDoc ? `${title}.pdf - Rubrica` : 'Rubrica')
+  }, [hasDoc, title])
+
   // Atualiza a página atual conforme a rolagem.
   useEffect(() => {
     const root = viewRef.current
@@ -381,7 +387,10 @@ export default function App() {
       }}
     >
       <header className="toolbar">
-        <span className="brand">Editor de PDF</span>
+        <span className="brand">
+          <img src={logo} alt="" />
+          Rubrica
+        </span>
         <div className="group">
           <button onClick={() => openInput.current?.click()} title="Abrir (Ctrl+O)">
             Abrir

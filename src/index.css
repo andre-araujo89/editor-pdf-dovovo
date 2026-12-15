@@ -4,8 +4,8 @@
   --line: #d3d7de;
   --text: #1f2430;
   --muted: #6a7180;
-  --accent: #2f6fde;
-  --accent-soft: #dbe6fb;
+  --accent: #5b32d6;
+  --accent-soft: #e6defc;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -75,8 +75,19 @@ input {
   border-bottom: 1px solid var(--line);
 }
 .brand {
-  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-right: 8px;
+  font-family: 'Caveat', cursive;
+  font-weight: 700;
+  font-size: 26px;
+  line-height: 1;
+  color: #3a1a9e;
+}
+.brand img {
+  width: 26px;
+  height: 26px;
 }
 .group {
   display: flex;

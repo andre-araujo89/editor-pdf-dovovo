@@ -30,7 +30,7 @@ pub fn run() {
         .manage(ArquivosIniciais(Mutex::new(pdfs_dos_argumentos(std::env::args().skip(1)))))
         .invoke_handler(tauri::generate_handler![arquivos_iniciais])
         .build(tauri::generate_context!())
-        .expect("erro ao iniciar o Editor de PDF");
+        .expect("erro ao iniciar o Rubrica");
 
     app.run(|_handle, _evento| {
         // No macOS, os arquivos abertos pelo Finder chegam como evento.
