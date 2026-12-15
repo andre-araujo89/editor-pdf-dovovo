@@ -473,3 +473,35 @@ input[type='radio'].form-field {
   z-index: 2;
   pointer-events: auto;
 }
+
+/* Impressão: só as páginas preparadas por printPdf aparecem no papel. */
+#print-root {
+  display: none;
+}
+@media print {
+  @page {
+    margin: 0;
+  }
+  body > *:not(#print-root) {
+    display: none !important;
+  }
+  #print-root {
+    display: block;
+  }
+  .print-page {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    break-after: page;
+    overflow: hidden;
+  }
+  .print-page:last-child {
+    break-after: auto;
+  }
+  .print-page img {
+    max-width: 100%;
+    max-height: 100%;
+  }
+}

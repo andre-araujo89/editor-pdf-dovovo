@@ -25,6 +25,7 @@ import { dirOf, filePaths, isDesktop, listenForOpenedFiles, saveFile, saveMany, 
 import { openForView, pageTextBoxes, type PdfDoc } from './lib/pdfjs'
 import type { TextBox } from './lib/textSnap'
 import { loadImageFile } from './lib/images'
+import { printPdf } from './lib/print'
 import { readForm, type FormInfo, type FormValue, type FormValues } from './lib/forms'
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
@@ -256,6 +257,19 @@ export default function App() {
     }
   }, [hasDoc, pages, sources, annots, formEdits, title, docDir])
 
+  const print = useCallback(async () => {
+    if (!hasDoc) return
+    setStatus('Preparando a impressão…')
+    try {
+      await printPdf(await buildPdf(pages, sources, annots, formEdits), (done, total) =>
+        setStatus(`Preparando a impressão… página ${Math.min(done + 1, total)} de ${total}`),
+      )
+      setStatus(null)
+    } catch (e) {
+      setStatus(`Erro ao imprimir: ${(e as Error).message}`)
+    }
+  }, [hasDoc, pages, sources, annots, formEdits])
+
   const goTo = useCallback(
     (index: number) => {
       const p = pages[index]
@@ -343,6 +357,9 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault()
         void save()
+      } else if (mod && e.key.toLowerCase() === 'p') {
+        e.preventDefault()
+        void print()
       } else if (mod && e.key.toLowerCase() === 'f' && hasDoc) {
         e.preventDefault()
         setShowSearch(true)
@@ -363,7 +380,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [save, undo, redo, remove, deleteAnn, selectedAnn, hasDoc, dialog])
+  }, [save, print, undo, redo, remove, deleteAnn, selectedAnn, hasDoc, dialog])
 
   const zoomIndex = ZOOMS.indexOf(zoom)
 
@@ -397,6 +414,9 @@ export default function App() {
           </button>
           <button onClick={() => void save()} disabled={!hasDoc} title="Salvar uma cópia (Ctrl+S)">
             Salvar
+          </button>
+          <button onClick={() => void print()} disabled={!hasDoc} title="Imprimir (Ctrl+P)">
+            Imprimir
           </button>
         </div>
         <div className="group">
