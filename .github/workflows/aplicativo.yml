@@ -74,7 +74,7 @@ jobs:
         with:
           args: ${{ matrix.args }}
           tagName: ${{ github.event_name != 'pull_request' && 'v__VERSION__' || '' }}
-          releaseName: ${{ github.event_name != 'pull_request' && 'Editor de PDF v__VERSION__' || '' }}
+          releaseName: ${{ github.event_name != 'pull_request' && 'Rubrica v__VERSION__' || '' }}
           releaseBody: 'Baixe o instalador do seu sistema na lista abaixo. Windows: arquivo terminado em -setup.exe.'
           releaseDraft: false
           prerelease: false

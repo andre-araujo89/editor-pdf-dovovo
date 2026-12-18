@@ -7,6 +7,7 @@ import { SearchPanel } from './components/SearchPanel'
 import { SignatureDialog } from './components/SignatureDialog'
 import { TextDialog } from './components/TextDialog'
 import { Thumbnails } from './components/Thumbnails'
+import logo from './assets/logo.svg'
 import type { Annotation, Pt, Tool } from './lib/annotations'
 import {
   buildPdf,
@@ -20,10 +21,13 @@ import {
   type SourceFile,
 } from './lib/document'
 import { baseName, readFile } from './lib/files'
-import { dirOf, filePaths, isDesktop, listenForOpenedFiles, saveFile, saveMany } from './lib/platform'
+import { dirOf, filePaths, isDesktop, listenForOpenedFiles, saveFile, saveMany, setWindowTitle } from './lib/platform'
 import { openForView, pageTextBoxes, type PdfDoc } from './lib/pdfjs'
 import type { TextBox } from './lib/textSnap'
 import { loadImageFile } from './lib/images'
+import { printPdf } from './lib/print'
+import { isEncrypted, protectPdf, unlockPdf, WrongPasswordError } from './lib/security'
+import { AskPasswordDialog, ProtectDialog } from './components/PasswordDialog'
 import { readForm, type FormInfo, type FormValue, type FormValues } from './lib/forms'
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
@@ -32,6 +36,7 @@ type Dialog =
   | { kind: 'extract' }
   | { kind: 'split' }
   | { kind: 'signature' }
+  | { kind: 'protect' }
   | { kind: 'new-text'; type: 'text' | 'note'; pageId: string; at: Pt; rot: number }
   | { kind: 'edit-text'; ann: Annotation & { type: 'text' | 'note' } }
   | null
@@ -118,6 +123,9 @@ export default function App() {
   const [title, setTitle] = useState('documento')
   const [showSearch, setShowSearch] = useState(false)
   const [dialog, setDialog] = useState<Dialog>(null)
+  // Senha que o PDF salvo vai pedir para abrir (null = sem senha).
+  const [savePassword, setSavePassword] = useState<string | null>(null)
+  const [askPw, setAskPw] = useState<{ fileName: string; wrong: boolean; resolve: (pw: string | null) => void } | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const openInput = useRef<HTMLInputElement>(null)
@@ -169,13 +177,23 @@ export default function App() {
     const infos: [string, FormInfo][] = []
     for (const file of files) {
       try {
-        const bytes = await readFile(file)
+        let bytes = await readFile(file)
+        let password: string | undefined
+        if (await isEncrypted(bytes)) {
+          const unlocked = await unlockWithPrompt(bytes, file.name)
+          if (!unlocked) {
+            setStatus(`"${file.name}" não foi aberto: falta a senha.`)
+            continue
+          }
+          ;({ bytes, password } = unlocked)
+        }
         const view = await openForView(bytes)
         const src: SourceFile = {
           id: newId('src'),
           name: file.name,
           bytes,
           pageCount: view.numPages,
+          password,
         }
         srcs.push(src)
         views.push([src.id, view])
@@ -186,6 +204,27 @@ export default function App() {
       }
     }
     return { srcs, views, infos }
+  }
+
+  /** Destrava um PDF protegido, pedindo a senha quando precisa. Null se a pessoa desistir. */
+  async function unlockWithPrompt(bytes: Uint8Array, fileName: string): Promise<{ bytes: Uint8Array; password?: string } | null> {
+    try {
+      return { bytes: await unlockPdf(bytes) }
+    } catch (e) {
+      if (!(e instanceof WrongPasswordError)) throw e
+    }
+    let wrong = false
+    for (;;) {
+      const pw = await new Promise<string | null>((resolve) => setAskPw({ fileName, wrong, resolve }))
+      setAskPw(null)
+      if (pw === null) return null
+      try {
+        return { bytes: await unlockPdf(bytes, pw), password: pw }
+      } catch (e) {
+        if (!(e instanceof WrongPasswordError)) throw e
+        wrong = true
+      }
+    }
   }
 
   async function openFiles(files: File[], mode: 'replace' | 'append') {
@@ -203,6 +242,7 @@ export default function App() {
       const path = filePaths.get(pdfs[0])
       setDocDir(path ? dirOf(path) : undefined)
       setFormEdits(new Map())
+      setSavePassword(srcs[0].password ?? null)
       setSnap({ pages: newPages, annots: [] })
       setSelectedAnn(null)
       setHistory([])
@@ -248,12 +288,27 @@ export default function App() {
     if (!hasDoc) return
     setStatus('Gerando PDF…')
     try {
-      const where = await saveFile(await buildPdf(pages, sources, annots, formEdits), `${title}.pdf`, docDir)
-      setStatus(where === null ? null : isDesktop ? `PDF salvo em ${where}` : 'PDF salvo.')
+      const bytes = await protectPdf(await buildPdf(pages, sources, annots, formEdits), savePassword)
+      const where = await saveFile(bytes, `${title}.pdf`, docDir)
+      const lock = savePassword ? ' (protegido com senha)' : ''
+      setStatus(where === null ? null : isDesktop ? `PDF salvo em ${where}${lock}` : `PDF salvo${lock}.`)
     } catch (e) {
       setStatus(`Erro ao salvar: ${(e as Error).message}`)
     }
-  }, [hasDoc, pages, sources, annots, formEdits, title, docDir])
+  }, [hasDoc, pages, sources, annots, formEdits, title, docDir, savePassword])
+
+  const print = useCallback(async () => {
+    if (!hasDoc) return
+    setStatus('Preparando a impressão…')
+    try {
+      await printPdf(await buildPdf(pages, sources, annots, formEdits), (done, total) =>
+        setStatus(`Preparando a impressão… página ${Math.min(done + 1, total)} de ${total}`),
+      )
+      setStatus(null)
+    } catch (e) {
+      setStatus(`Erro ao imprimir: ${(e as Error).message}`)
+    }
+  }, [hasDoc, pages, sources, annots, formEdits])
 
   const goTo = useCallback(
     (index: number) => {
@@ -289,6 +344,11 @@ export default function App() {
     const idx = pages.map((p, i) => (selected.has(p.id) ? i + 1 : 0)).filter(Boolean)
     return idx.length ? idx.join(', ') : String(current + 1)
   }
+
+  // Nome do arquivo no título da janela e na barra de tarefas.
+  useEffect(() => {
+    setWindowTitle(hasDoc ? `${title}.pdf - Rubrica` : 'Rubrica')
+  }, [hasDoc, title])
 
   // Atualiza a página atual conforme a rolagem.
   useEffect(() => {
@@ -337,6 +397,9 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault()
         void save()
+      } else if (mod && e.key.toLowerCase() === 'p') {
+        e.preventDefault()
+        void print()
       } else if (mod && e.key.toLowerCase() === 'f' && hasDoc) {
         e.preventDefault()
         setShowSearch(true)
@@ -357,7 +420,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [save, undo, redo, remove, deleteAnn, selectedAnn, hasDoc, dialog])
+  }, [save, print, undo, redo, remove, deleteAnn, selectedAnn, hasDoc, dialog])
 
   const zoomIndex = ZOOMS.indexOf(zoom)
 
@@ -381,13 +444,29 @@ export default function App() {
       }}
     >
       <header className="toolbar">
-        <span className="brand">Editor de PDF</span>
+        <span className="brand">
+          <img src={logo} alt="" />
+          Rubrica
+        </span>
         <div className="group">
           <button onClick={() => openInput.current?.click()} title="Abrir (Ctrl+O)">
             Abrir
           </button>
           <button onClick={() => void save()} disabled={!hasDoc} title="Salvar uma cópia (Ctrl+S)">
             Salvar
+          </button>
+          <button onClick={() => void print()} disabled={!hasDoc} title="Imprimir (Ctrl+P)">
+            Imprimir
+          </button>
+          <button
+            className={savePassword ? 'on' : undefined}
+            onClick={() => setDialog({ kind: 'protect' })}
+            disabled={!hasDoc}
+            title={
+              savePassword ? 'O PDF salvo vai pedir senha para abrir. Clique para trocar ou remover.' : 'Proteger o PDF salvo com senha'
+            }
+          >
+            {savePassword ? 'Protegido' : 'Senha'}
           </button>
         </div>
         <div className="group">
@@ -677,6 +756,7 @@ export default function App() {
             try {
               const picked = parsePageRange(value, pages.length).map((i) => pages[i])
               void buildPdf(picked, sources, annots, formEdits)
+                .then((b) => protectPdf(b, savePassword))
                 .then((b) => saveFile(b, `${title}-paginas.pdf`, docDir))
                 .then((where) => where && setStatus('Páginas extraídas e salvas.'))
               setDialog(null)
@@ -703,7 +783,10 @@ export default function App() {
             void (async () => {
               const files = []
               for (let i = 0; i < parts.length; i++) {
-                files.push({ name: `${title}-parte${i + 1}.pdf`, bytes: await buildPdf(parts[i], sources, annots, formEdits) })
+                files.push({
+                  name: `${title}-parte${i + 1}.pdf`,
+                  bytes: await protectPdf(await buildPdf(parts[i], sources, annots, formEdits), savePassword),
+                })
               }
               const where = await saveMany(files)
               if (where) setStatus(`${parts.length} arquivo(s) salvo(s)${isDesktop ? ` em ${where}` : ''}.`)
@@ -711,6 +794,28 @@ export default function App() {
             setDialog(null)
             return null
           }}
+        />
+      )}
+      {dialog?.kind === 'protect' && (
+        <ProtectDialog
+          current={savePassword}
+          onCancel={() => setDialog(null)}
+          onConfirm={(pw) => {
+            setSavePassword(pw)
+            setDialog(null)
+            setStatus(
+              pw ? 'Senha definida. Ela vale para o próximo arquivo salvo.' : 'Senha removida. O próximo arquivo salvo abre sem senha.',
+            )
+          }}
+        />
+      )}
+      {askPw && (
+        <AskPasswordDialog
+          key={String(askPw.wrong) + askPw.fileName}
+          fileName={askPw.fileName}
+          wrong={askPw.wrong}
+          onConfirm={askPw.resolve}
+          onCancel={() => askPw.resolve(null)}
         />
       )}
       {dialog?.kind === 'signature' && (

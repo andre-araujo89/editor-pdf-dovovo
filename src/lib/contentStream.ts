@@ -6,7 +6,17 @@
  * (Tj, TJ, ' e ") cujo início cai dentro das áreas pedidas. O resto do
  * conteúdo é mantido byte a byte.
  */
-import { decodePDFRawStream, PDFArray, PDFDict, PDFName, PDFNumber, PDFRawStream, PDFRef, type PDFDocument, type PDFPage } from 'pdf-lib'
+import {
+  decodePDFRawStream,
+  PDFArray,
+  PDFDict,
+  PDFName,
+  PDFNumber,
+  PDFRawStream,
+  PDFRef,
+  type PDFDocument,
+  type PDFPage,
+} from '@cantoo/pdf-lib'
 import { Encodings, Font, FontNames } from '@pdf-lib/standard-fonts'
 
 export interface Rect {

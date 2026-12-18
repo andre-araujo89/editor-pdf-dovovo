@@ -1,4 +1,4 @@
-# Editor de PDF do Vovô
+# Rubrica
 
 Editor de PDF original, de código aberto, para ler, organizar e editar documentos PDF.
 Tudo roda no seu computador: os arquivos não são enviados para nenhum servidor.
@@ -8,7 +8,9 @@ Tudo roda no seu computador: os arquivos não são enviados para nenhum servidor
 Baixe o instalador na página [Releases](../../releases) do repositório:
 
 - **Windows**: o arquivo que termina em `-setup.exe`. Depois de instalado, os PDFs podem ser abertos com
-  dois cliques (escolha "Editor de PDF" em *Abrir com* e marque para usar sempre).
+  dois cliques (escolha "Rubrica" em *Abrir com* e marque para usar sempre).
+  Quem já tinha a versão antiga com o nome "Editor de PDF" pode desinstalá-la em *Configurações > Aplicativos*
+  depois de instalar o Rubrica.
 - **macOS**: o arquivo `.dmg`.
 - **Linux**: o `.deb` ou o `.AppImage`.
 
@@ -35,6 +37,8 @@ Para gerar uma nova versão, rode o fluxo **Aplicativo** em *Actions* (botão *R
   É uma assinatura visual, não uma assinatura digital com certificado
 - Desfazer e refazer (`Ctrl+Z`, `Ctrl+Y`)
 - Salvar uma cópia (`Ctrl+S`)
+- **Imprimir** (`Ctrl+P`), já com comentários, textos editados e formulários preenchidos
+- **Senha**: abre PDFs protegidos (pede a senha) e salva com senha para abrir (AES-256). Um PDF aberto com senha continua com ela ao salvar, até você trocar ou remover
 - Comentar e desenhar: destacar, sublinhar, riscar, notas, caixas de texto, caneta,
   retângulo, elipse, linha e seta, com cores e espessuras. No modo **Selecionar** dá para
   mover, recolorir, editar (duplo clique em texto ou nota) e excluir (`Delete`) as marcações.

@@ -6,6 +6,13 @@ import { downloadBytes } from './files'
 
 export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
+/** Muda o título da janela (e o nome mostrado na barra de tarefas). */
+export function setWindowTitle(text: string): void {
+  document.title = text
+  if (!isDesktop) return
+  void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().setTitle(text)).catch(() => {})
+}
+
 const PDF_FILTER = [{ name: 'Documento PDF', extensions: ['pdf'] }]
 
 function ensurePdf(path: string): string {
