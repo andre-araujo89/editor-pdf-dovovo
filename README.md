@@ -38,6 +38,7 @@ Para gerar uma nova versão, rode o fluxo **Aplicativo** em *Actions* (botão *R
 - Desfazer e refazer (`Ctrl+Z`, `Ctrl+Y`)
 - Salvar uma cópia (`Ctrl+S`)
 - **Imprimir** (`Ctrl+P`), já com comentários, textos editados e formulários preenchidos
+- **Senha**: abre PDFs protegidos (pede a senha) e salva com senha para abrir (AES-256). Um PDF aberto com senha continua com ela ao salvar, até você trocar ou remover
 - Comentar e desenhar: destacar, sublinhar, riscar, notas, caixas de texto, caneta,
   retângulo, elipse, linha e seta, com cores e espessuras. No modo **Selecionar** dá para
   mover, recolorir, editar (duplo clique em texto ou nota) e excluir (`Delete`) as marcações.

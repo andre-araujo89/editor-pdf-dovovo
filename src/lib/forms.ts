@@ -1,4 +1,4 @@
-import { PDFCheckBox, PDFDict, PDFDocument, PDFDropdown, PDFOptionList, PDFRadioGroup, PDFTextField, type PDFField } from 'pdf-lib'
+import { PDFCheckBox, PDFDict, PDFDocument, PDFDropdown, PDFOptionList, PDFRadioGroup, PDFTextField, type PDFField } from '@cantoo/pdf-lib'
 
 export type FieldKind = 'text' | 'checkbox' | 'radio' | 'dropdown' | 'list'
 export type FormValue = string | boolean | string[]

@@ -1,4 +1,4 @@
-import { degrees, PDFDocument } from 'pdf-lib'
+import { degrees, PDFDocument } from '@cantoo/pdf-lib'
 import { drawAnnotations, type Annotation } from './annotations'
 import { applyFormValues, type FormValues } from './forms'
 
@@ -8,6 +8,8 @@ export interface SourceFile {
   name: string
   bytes: Uint8Array
   pageCount: number
+  /** Senha com que o arquivo foi aberto, se tinha. Os bytes guardados já estão sem criptografia. */
+  password?: string
 }
 
 /** Uma página do documento em edição, apontando para uma página de um arquivo de origem. */

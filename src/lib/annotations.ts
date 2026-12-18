@@ -1,7 +1,17 @@
 import { removeTextInRects } from './contentStream'
 import { standardFontFor } from './fonts'
 import type { FontStyle } from './textBlocks'
-import { BlendMode, degrees, PDFHexString, PDFName, rgb, StandardFonts, type PDFDocument, type PDFFont, type PDFPage } from 'pdf-lib'
+import {
+  BlendMode,
+  degrees,
+  PDFHexString,
+  PDFName,
+  rgb,
+  StandardFonts,
+  type PDFDocument,
+  type PDFFont,
+  type PDFPage,
+} from '@cantoo/pdf-lib'
 
 /** Ponto no espaço de coordenadas do PDF (pontos, origem no canto inferior esquerdo da página sem rotação). */
 export type Pt = [number, number]

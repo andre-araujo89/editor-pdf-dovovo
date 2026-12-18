@@ -249,6 +249,18 @@ input {
   justify-content: flex-end;
   gap: 8px;
 }
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+}
+.dialog input[type='password'] {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
 .error {
   color: #c0392b !important;
 }
@@ -504,4 +516,8 @@ input[type='radio'].form-field {
     max-width: 100%;
     max-height: 100%;
   }
+}
+button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
