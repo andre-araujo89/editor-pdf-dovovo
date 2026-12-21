@@ -521,3 +521,27 @@ button.on {
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+.decor-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.dialog.decor {
+  width: 460px;
+}
+.dialog .row {
+  display: flex;
+  gap: 8px;
+}
+.dialog .row > input,
+.dialog .row > .field {
+  flex: 1;
+}
+.dialog.decor input:not([type='checkbox']),
+.dialog.decor select {
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-width: 0;
+}

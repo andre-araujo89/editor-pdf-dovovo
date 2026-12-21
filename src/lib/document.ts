@@ -1,6 +1,7 @@
 import { degrees, PDFDocument } from '@cantoo/pdf-lib'
 import { drawAnnotations, type Annotation } from './annotations'
 import { dropUnreachable } from './gc'
+import { drawDecor, hasDecor, type Decor } from './decor'
 import { applyFormValues, type FormValues } from './forms'
 
 /** Um arquivo PDF aberto no editor. */
@@ -115,9 +116,11 @@ export async function buildPdf(
   sources: ReadonlyMap<string, SourceFile>,
   annotations: readonly Annotation[] = [],
   formEdits: FormEdits = new Map(),
+  decor: Decor | null = null,
 ): Promise<Uint8Array> {
   // Páginas com tarja sobre imagens: viram imagem no fim, para nada ficar por baixo.
   const raster: number[] = []
+  const decorFonts = new Map()
   const first = pages[0] && sources.get(pages[0].sourceId)
   if (first && isWholeSource(pages, first)) {
     const doc = await PDFDocument.load(first.bytes, { ignoreEncryption: true })
@@ -129,6 +132,7 @@ export async function buildPdf(
       page.setRotation(degrees(normalizeRotation(page.getRotation().angle + pages[i].rotation)))
       const anns = annotations.filter((a) => a.pageId === pages[i].id)
       if (anns.length && (await drawAnnotations(doc, page, anns)).rasterRects.length) raster.push(i)
+      if (hasDecor(decor)) await drawDecor(doc, page, decor, i, pages.length, decorFonts)
     }
     dropUnreachable(doc)
     return finish(await doc.save(), raster)
@@ -159,6 +163,7 @@ export async function buildPdf(
     out.addPage(copied)
     const anns = annotations.filter((a) => a.pageId === page.id)
     if (anns.length && (await drawAnnotations(out, copied, anns)).rasterRects.length) raster.push(out.getPageCount() - 1)
+    if (hasDecor(decor)) await drawDecor(out, copied, decor, out.getPageCount() - 1, pages.length, decorFonts)
   }
   dropUnreachable(out)
   return finish(await out.save(), raster)

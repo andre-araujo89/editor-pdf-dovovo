@@ -28,6 +28,9 @@ import { loadImageFile } from './lib/images'
 import { printPdf } from './lib/print'
 import { isEncrypted, protectPdf, unlockPdf, WrongPasswordError } from './lib/security'
 import { AskPasswordDialog, ProtectDialog } from './components/PasswordDialog'
+import { DecorDialog } from './components/DecorDialog'
+import { DecorPreview } from './components/DecorPreview'
+import { hasDecor, type Decor } from './lib/decor'
 import { readForm, type FormInfo, type FormValue, type FormValues } from './lib/forms'
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
@@ -37,6 +40,7 @@ type Dialog =
   | { kind: 'split' }
   | { kind: 'signature' }
   | { kind: 'protect' }
+  | { kind: 'decor' }
   | { kind: 'new-text'; type: 'text' | 'note'; pageId: string; at: Pt; rot: number }
   | { kind: 'edit-text'; ann: Annotation & { type: 'text' | 'note' } }
   | null
@@ -130,6 +134,8 @@ export default function App() {
   const [dialog, setDialog] = useState<Dialog>(null)
   // Senha que o PDF salvo vai pedir para abrir (null = sem senha).
   const [savePassword, setSavePassword] = useState<string | null>(null)
+  // Cabeçalho, rodapé, números e marca d'água (null = nada).
+  const [decor, setDecor] = useState<Decor | null>(null)
   const [askPw, setAskPw] = useState<{ fileName: string; wrong: boolean; resolve: (pw: string | null) => void } | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -248,6 +254,7 @@ export default function App() {
       setDocDir(path ? dirOf(path) : undefined)
       setFormEdits(new Map())
       setSavePassword(srcs[0].password ?? null)
+      setDecor(null)
       setSnap({ pages: newPages, annots: [] })
       setSelectedAnn(null)
       setHistory([])
@@ -293,27 +300,27 @@ export default function App() {
     if (!hasDoc) return
     setStatus('Gerando PDF…')
     try {
-      const bytes = await protectPdf(await buildPdf(pages, sources, annots, formEdits), savePassword)
+      const bytes = await protectPdf(await buildPdf(pages, sources, annots, formEdits, decor), savePassword)
       const where = await saveFile(bytes, `${title}.pdf`, docDir)
       const lock = savePassword ? ' (protegido com senha)' : ''
       setStatus(where === null ? null : isDesktop ? `PDF salvo em ${where}${lock}` : `PDF salvo${lock}.`)
     } catch (e) {
       setStatus(`Erro ao salvar: ${(e as Error).message}`)
     }
-  }, [hasDoc, pages, sources, annots, formEdits, title, docDir, savePassword])
+  }, [hasDoc, pages, sources, annots, formEdits, title, docDir, savePassword, decor])
 
   const print = useCallback(async () => {
     if (!hasDoc) return
     setStatus('Preparando a impressão…')
     try {
-      await printPdf(await buildPdf(pages, sources, annots, formEdits), (done, total) =>
+      await printPdf(await buildPdf(pages, sources, annots, formEdits, decor), (done, total) =>
         setStatus(`Preparando a impressão… página ${Math.min(done + 1, total)} de ${total}`),
       )
       setStatus(null)
     } catch (e) {
       setStatus(`Erro ao imprimir: ${(e as Error).message}`)
     }
-  }, [hasDoc, pages, sources, annots, formEdits])
+  }, [hasDoc, pages, sources, annots, formEdits, decor])
 
   const goTo = useCallback(
     (index: number) => {
@@ -483,6 +490,14 @@ export default function App() {
           </button>
           <button onClick={() => setDialog({ kind: 'split' })} disabled={!hasDoc} title="Dividir em vários PDFs">
             Dividir
+          </button>
+          <button
+            className={hasDecor(decor) ? 'on' : undefined}
+            onClick={() => setDialog({ kind: 'decor' })}
+            disabled={!hasDoc}
+            title="Cabeçalho, rodapé, números de página e marca d'água"
+          >
+            Cabeçalho e rodapé
           </button>
         </div>
         <div className="group">
@@ -684,6 +699,7 @@ export default function App() {
                     <PageCanvas doc={doc} sourceIndex={p.sourceIndex} rotation={p.rotation} scale={zoom * 1.25}>
                       {(vp) => (
                         <>
+                          {hasDecor(decor) && <DecorPreview viewport={vp} decor={decor} index={pages.indexOf(p)} total={pages.length} />}
                           <AnnotationLayer
                             viewport={vp}
                             pageId={p.id}
@@ -760,7 +776,7 @@ export default function App() {
           onConfirm={(value) => {
             try {
               const picked = parsePageRange(value, pages.length).map((i) => pages[i])
-              void buildPdf(picked, sources, annots, formEdits)
+              void buildPdf(picked, sources, annots, formEdits, decor)
                 .then((b) => protectPdf(b, savePassword))
                 .then((b) => saveFile(b, `${title}-paginas.pdf`, docDir))
                 .then((where) => where && setStatus('Páginas extraídas e salvas.'))
@@ -790,7 +806,7 @@ export default function App() {
               for (let i = 0; i < parts.length; i++) {
                 files.push({
                   name: `${title}-parte${i + 1}.pdf`,
-                  bytes: await protectPdf(await buildPdf(parts[i], sources, annots, formEdits), savePassword),
+                  bytes: await protectPdf(await buildPdf(parts[i], sources, annots, formEdits, decor), savePassword),
                 })
               }
               const where = await saveMany(files)
@@ -798,6 +814,19 @@ export default function App() {
             })()
             setDialog(null)
             return null
+          }}
+        />
+      )}
+      {dialog?.kind === 'decor' && (
+        <DecorDialog
+          initial={hasDecor(decor) ? decor : null}
+          onCancel={() => setDialog(null)}
+          onConfirm={(d) => {
+            setDecor(hasDecor(d) ? d : null)
+            setDialog(null)
+            setStatus(
+              hasDecor(d) ? 'Cabeçalho, rodapé e marca d’água aparecem nas páginas e entram no arquivo ao salvar ou imprimir.' : null,
+            )
           }}
         />
       )}
