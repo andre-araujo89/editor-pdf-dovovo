@@ -42,6 +42,7 @@ Para gerar uma nova versão, rode o fluxo **Aplicativo** em *Actions* (botão *R
 - **Tarjar**: tarja preta que apaga de vez do arquivo salvo o texto, os campos e os comentários que estão embaixo. Se a tarja passar por cima de uma imagem, aquela página é salva como imagem, para a parte tarjada da foto também sumir
 - **Cabeçalho e rodapé**: cabeçalho, rodapé, números de página (`Página {n} de {total}`), data e marca d'água em todas as páginas, sempre em pé mesmo em páginas giradas
 - **Reconhecer texto** (OCR): nas páginas escaneadas, acha o texto (português e inglês) e o grava invisível por cima da imagem, para buscar, selecionar e copiar. Funciona sem internet
+- **Exportar**: para Word (.docx), com o texto em parágrafos, negrito, itálico e tamanhos, ou como imagens PNG/JPG de cada página (96, 150 ou 300 dpi)
 - Comentar e desenhar: destacar, sublinhar, riscar, notas, caixas de texto, caneta,
   retângulo, elipse, linha e seta, com cores e espessuras. No modo **Selecionar** dá para
   mover, recolorir, editar (duplo clique em texto ou nota) e excluir (`Delete`) as marcações.

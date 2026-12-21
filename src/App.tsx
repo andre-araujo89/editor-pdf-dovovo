@@ -29,6 +29,7 @@ import { printPdf } from './lib/print'
 import { isEncrypted, protectPdf, unlockPdf, WrongPasswordError } from './lib/security'
 import { AskPasswordDialog, ProtectDialog } from './components/PasswordDialog'
 import { DecorDialog } from './components/DecorDialog'
+import { ExportDialog, type ExportChoice } from './components/ExportDialog'
 import { DecorPreview } from './components/DecorPreview'
 import { hasDecor, type Decor } from './lib/decor'
 import { readForm, type FormInfo, type FormValue, type FormValues } from './lib/forms'
@@ -41,6 +42,7 @@ type Dialog =
   | { kind: 'signature' }
   | { kind: 'protect' }
   | { kind: 'decor' }
+  | { kind: 'export' }
   | { kind: 'new-text'; type: 'text' | 'note'; pageId: string; at: Pt; rot: number }
   | { kind: 'edit-text'; ann: Annotation & { type: 'text' | 'note' } }
   | null
@@ -374,6 +376,31 @@ export default function App() {
     }
   }
 
+  async function exportDoc(choice: ExportChoice) {
+    if (!hasDoc) return
+    setStatus('Preparando a exportação…')
+    try {
+      const pdf = await buildPdf(pages, sources, annots, formEdits, decor)
+      const { exportDocx, exportImages } = await import('./lib/export')
+      const progress = (done: number, total: number) => setStatus(`Exportando: página ${done + 1} de ${total}…`)
+      if (choice.kind === 'docx') {
+        const bytes = await exportDocx(pdf, progress)
+        const where = await saveFile(bytes, `${title}.docx`, docDir, {
+          label: 'Documento do Word',
+          ext: 'docx',
+          mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        })
+        setStatus(where === null ? null : isDesktop ? `Documento do Word salvo em ${where}` : 'Documento do Word salvo.')
+      } else {
+        const files = await exportImages(pdf, title, choice.format, choice.dpi, progress)
+        const where = await saveMany(files)
+        setStatus(where === null ? null : `${files.length} imagem(ns) salva(s)${isDesktop ? ` em ${where}` : ''}.`)
+      }
+    } catch (e) {
+      setStatus(`Erro ao exportar: ${(e as Error).message}`)
+    }
+  }
+
   const print = useCallback(async () => {
     if (!hasDoc) return
     setStatus('Preparando a impressão…')
@@ -570,6 +597,9 @@ export default function App() {
             title="Reconhecer o texto de páginas escaneadas (OCR), para buscar e copiar"
           >
             {ocrBusy ? 'Reconhecendo…' : 'Reconhecer texto'}
+          </button>
+          <button onClick={() => setDialog({ kind: 'export' })} disabled={!hasDoc} title="Exportar para Word ou como imagens">
+            Exportar
           </button>
         </div>
         <div className="group">
@@ -886,6 +916,15 @@ export default function App() {
             })()
             setDialog(null)
             return null
+          }}
+        />
+      )}
+      {dialog?.kind === 'export' && (
+        <ExportDialog
+          onCancel={() => setDialog(null)}
+          onConfirm={(choice) => {
+            setDialog(null)
+            void exportDoc(choice)
           }}
         />
       )}

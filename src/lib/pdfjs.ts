@@ -10,7 +10,7 @@ export type PageViewport = pdfjs.PageViewport
 
 /** Abre um PDF para exibição. Usa uma cópia dos bytes, pois o PDF.js os transfere para o worker. */
 export async function openForView(bytes: Uint8Array): Promise<PdfDoc> {
-  return pdfjs.getDocument({ data: bytes.slice() }).promise
+  return pdfjs.getDocument({ data: bytes.slice(), fontExtraProperties: true }).promise
 }
 
 /** Texto de uma página, para a busca. */
