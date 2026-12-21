@@ -1,4 +1,4 @@
-import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream, StandardFonts, PDFArray } from 'pdf-lib'
+import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream, StandardFonts, PDFArray } from '@cantoo/pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { parseOps, removeTextInRects } from './contentStream'
 import { buildPdf, pagesFromSource, type SourceFile } from './document'

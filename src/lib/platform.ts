@@ -6,30 +6,48 @@ import { downloadBytes } from './files'
 
 export const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
-const PDF_FILTER = [{ name: 'Documento PDF', extensions: ['pdf'] }]
-
-function ensurePdf(path: string): string {
-  return /\.pdf$/i.test(path) ? path : `${path}.pdf`
+/** Muda o título da janela (e o nome mostrado na barra de tarefas). */
+export function setWindowTitle(text: string): void {
+  document.title = text
+  if (!isDesktop) return
+  void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().setTitle(text)).catch(() => {})
 }
 
-/** Salva um PDF. Devolve o caminho escolhido (desktop), 'baixado' (navegador) ou null se cancelado. */
-export async function saveFile(bytes: Uint8Array, name: string, defaultDir?: string): Promise<string | null> {
+export interface FileKind {
+  /** Nome do tipo na janela "Salvar como". */
+  label: string
+  ext: string
+  mime: string
+}
+
+export const PDF_KIND: FileKind = { label: 'Documento PDF', ext: 'pdf', mime: 'application/pdf' }
+
+function withExt(path: string, ext: string): string {
+  return path.toLowerCase().endsWith(`.${ext}`) ? path : `${path}.${ext}`
+}
+
+/** Salva um arquivo (PDF por padrão). Devolve o caminho escolhido (desktop), 'baixado' (navegador) ou null se cancelado. */
+export async function saveFile(bytes: Uint8Array, name: string, defaultDir?: string, kind: FileKind = PDF_KIND): Promise<string | null> {
   if (!isDesktop) {
-    downloadBytes(bytes, name)
+    downloadBytes(bytes, name, kind.mime)
     return 'baixado'
   }
   const { save } = await import('@tauri-apps/plugin-dialog')
   const { writeFile } = await import('@tauri-apps/plugin-fs')
-  const path = await save({ defaultPath: defaultDir ? await joinPath(defaultDir, name) : name, filters: PDF_FILTER })
+  const path = await save({
+    defaultPath: defaultDir ? await joinPath(defaultDir, name) : name,
+    filters: [{ name: kind.label, extensions: [kind.ext] }],
+  })
   if (!path) return null
-  await writeFile(ensurePdf(path), bytes)
-  return ensurePdf(path)
+  await writeFile(withExt(path, kind.ext), bytes)
+  return withExt(path, kind.ext)
 }
 
-/** Salva vários PDFs numa pasta escolhida (desktop) ou baixa todos (navegador). */
+/** Salva vários arquivos numa pasta escolhida (desktop) ou baixa todos (navegador). */
 export async function saveMany(files: { name: string; bytes: Uint8Array }[]): Promise<string | null> {
   if (!isDesktop) {
-    for (const f of files) downloadBytes(f.bytes, f.name)
+    for (const f of files)
+      downloadBytes(f.bytes, f.name, /\.png$/i.test(f.name) ? 'image/png' : /\.jpe?g$/i.test(f.name) ? 'image/jpeg' : 'application/pdf')
     return 'baixado'
   }
   const { open } = await import('@tauri-apps/plugin-dialog')

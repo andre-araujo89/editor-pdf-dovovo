@@ -10,7 +10,7 @@ export type PageViewport = pdfjs.PageViewport
 
 /** Abre um PDF para exibição. Usa uma cópia dos bytes, pois o PDF.js os transfere para o worker. */
 export async function openForView(bytes: Uint8Array): Promise<PdfDoc> {
-  return pdfjs.getDocument({ data: bytes.slice() }).promise
+  return pdfjs.getDocument({ data: bytes.slice(), fontExtraProperties: true }).promise
 }
 
 /** Texto de uma página, para a busca. */
@@ -64,4 +64,28 @@ function fontInfo(
         ? 'serif'
         : 'sans'
   return { family, bold: /bold|black|heavy|semibold|demi/.test(name.toLowerCase()), italic: /italic|oblique/.test(name.toLowerCase()) }
+}
+
+/** Área de recorte de uma página: [x0, y0, x1, y1] no espaço do PDF. */
+export type Crop = [number, number, number, number]
+
+/**
+ * Viewport da página com rotação, escala e, se houver, só a área recortada.
+ * O PDF.js não exporta a classe do viewport; ela é obtida de um viewport pronto.
+ */
+export function viewportFor(page: pdfjs.PDFPageProxy, scale: number, rotation: number, crop?: Crop): PageViewport {
+  const base = page.getViewport({ scale, rotation })
+  if (!crop) return base
+  const Ctor = base.constructor as new (p: {
+    viewBox: number[]
+    userUnit: number
+    scale: number
+    rotation: number
+    offsetX: number
+    offsetY: number
+  }) => PageViewport
+  const [vx0, vy0, vx1, vy1] = page.view
+  // O recorte não passa da página.
+  const box = [Math.max(crop[0], vx0), Math.max(crop[1], vy0), Math.min(crop[2], vx1), Math.min(crop[3], vy1)]
+  return new Ctor({ viewBox: box, userUnit: page.userUnit ?? 1, scale, rotation, offsetX: 0, offsetY: 0 })
 }

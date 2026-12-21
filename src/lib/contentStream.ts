@@ -6,7 +6,17 @@
  * (Tj, TJ, ' e ") cujo início cai dentro das áreas pedidas. O resto do
  * conteúdo é mantido byte a byte.
  */
-import { decodePDFRawStream, PDFArray, PDFDict, PDFName, PDFNumber, PDFRawStream, PDFRef, type PDFDocument, type PDFPage } from 'pdf-lib'
+import {
+  decodePDFRawStream,
+  PDFArray,
+  PDFDict,
+  PDFName,
+  PDFNumber,
+  PDFRawStream,
+  PDFRef,
+  type PDFDocument,
+  type PDFPage,
+} from '@cantoo/pdf-lib'
 import { Encodings, Font, FontNames } from '@pdf-lib/standard-fonts'
 
 export interface Rect {
@@ -543,4 +553,244 @@ export function removeTextInRects(doc: PDFDocument, page: PDFPage, rects: Rect[]
   const stream = doc.context.flateStream(rebuild(src, ops, remove))
   page.node.set(PDFName.of('Contents'), doc.context.register(stream))
   return { found, removed: remove.size }
+}
+
+// ---------------------------------------------------------------- tarja
+
+function boxOfPoints(pts: [number, number][]): Rect {
+  const xs = pts.map((p) => p[0])
+  const ys = pts.map((p) => p[1])
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }
+}
+
+function hits(rects: Rect[], b: Rect): boolean {
+  return rects.some((r) => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0)
+}
+
+function hex(bytes: number[]): string {
+  return '<' + bytes.map((b) => b.toString(16).padStart(2, '0')).join('') + '>'
+}
+
+/**
+ * Tarja: apaga do conteúdo da página cada letra que encosta nas áreas, mantendo o
+ * resto da linha no lugar (as letras apagadas viram um espaço do mesmo tamanho).
+ * Quando a largura das letras não é conhecida, apaga o trecho inteiro.
+ * Imagens e objetos de formulário que encostam nas áreas não podem ser cortados
+ * aqui: `needsRaster` avisa que a página precisa virar imagem.
+ */
+export function redactInRects(doc: PDFDocument, page: PDFPage, rects: Rect[]): { glyphs: number; needsRaster: boolean } {
+  let src: Uint8Array | null
+  try {
+    src = pageContent(page)
+  } catch {
+    src = null
+  }
+  if (rects.length === 0) return { glyphs: 0, needsRaster: false }
+  // Conteúdo que não dá para ler: só a página inteira como imagem é segura.
+  if (!src) return { glyphs: 0, needsRaster: page.node.Contents() !== undefined }
+  const ops = parseOps(src)
+  const resources = page.node.Resources()
+  const fontDict = resources?.lookupMaybe(PDFName.of('Font'), PDFDict)
+  const xobjects = resources?.lookupMaybe(PDFName.of('XObject'), PDFDict)
+  const cache = new Map<string, FontWidths>()
+  const fonts = (name: string) => {
+    let f = cache.get(name)
+    if (!f) {
+      f = fontWidths(doc, fontDict?.lookupMaybe(PDFName.of(name), PDFDict))
+      cache.set(name, f)
+    }
+    return f
+  }
+
+  const replace = new Map<number, string>()
+  let glyphs = 0
+  let needsRaster = false
+  const stack: Matrix[] = []
+  let ctm: Matrix = IDENTITY
+  let tm: Matrix = IDENTITY
+  let tlm: Matrix = IDENTITY
+  let tl = 0
+  let tc = 0
+  let tw = 0
+  let th = 1
+  let ts = 0
+  let fs = 0
+  let font: FontWidths = { bytes: 1, width: () => undefined }
+
+  const nextLine = () => {
+    tlm = mul([1, 0, 0, 1, 0, -tl], tlm)
+    tm = tlm
+  }
+
+  /** Mostra um texto; devolve o novo TJ se alguma letra caiu na tarja, '' para apagar tudo, ou null. */
+  const show = (parts: Operand[]): string | null => {
+    const trm = mul(tm, ctm)
+    let tx = 0
+    let touched = false
+    let unknown = false
+    const out: string[] = []
+    let pending: number[] = []
+    let gap = 0
+    const flush = () => {
+      if (pending.length) out.push(hex(pending))
+      pending = []
+    }
+    for (const p of parts) {
+      if (p.t === 'num') {
+        tx -= (p.v / 1000) * fs * th
+        flush()
+        gap += p.v
+      } else if (p.t === 'str') {
+        const b = p.v
+        for (let k = 0; k + font.bytes <= b.length; k += font.bytes) {
+          const code = font.bytes === 2 ? (b[k] << 8) | b[k + 1] : b[k]
+          const w = font.width(code)
+          if (w === undefined) unknown = true
+          const advance = ((w ?? 0) / 1000) * fs + tc + (font.bytes === 1 && code === 32 ? tw : 0)
+          const box = boxOfPoints([
+            apply(trm, tx, ts - 0.25 * fs),
+            apply(trm, tx + Math.max(advance, fs * 0.3) * th, ts - 0.25 * fs),
+            apply(trm, tx, ts + 0.95 * fs),
+            apply(trm, tx + Math.max(advance, fs * 0.3) * th, ts + 0.95 * fs),
+          ])
+          if (hits(rects, box)) {
+            touched = true
+            glyphs++
+            flush()
+            // Espaço do tamanho da letra apagada (em milésimos, com sinal do TJ).
+            gap -= fs ? (advance * 1000) / fs : 0
+          } else {
+            if (gap) out.push(String(Math.round(gap * 1000) / 1000))
+            gap = 0
+            for (let j = 0; j < font.bytes; j++) pending.push(b[k + j])
+          }
+          tx += advance * th
+        }
+      }
+    }
+    flush()
+    tm = mul([1, 0, 0, 1, tx, 0], tm)
+    if (!touched) return null
+    if (unknown) return ''
+    if (gap) out.push(String(Math.round(gap * 1000) / 1000))
+    return `[${out.join(' ')}] TJ`
+  }
+
+  const placed = (m: Matrix, bbox: Rect) =>
+    boxOfPoints([apply(m, bbox.x0, bbox.y0), apply(m, bbox.x1, bbox.y0), apply(m, bbox.x0, bbox.y1), apply(m, bbox.x1, bbox.y1)])
+
+  ops.forEach((o, idx) => {
+    const a = o.args
+    const nums = a.map((x) => (x.t === 'num' ? x.v : 0))
+    let r: string | null = null
+    switch (o.op) {
+      case 'q':
+        stack.push(ctm)
+        break
+      case 'Q':
+        ctm = stack.pop() ?? IDENTITY
+        break
+      case 'cm':
+        ctm = mul(nums as Matrix, ctm)
+        break
+      case 'BT':
+        tm = tlm = IDENTITY
+        break
+      case 'Td':
+        tlm = mul([1, 0, 0, 1, nums[0], nums[1]], tlm)
+        tm = tlm
+        break
+      case 'TD':
+        tl = -nums[1]
+        tlm = mul([1, 0, 0, 1, nums[0], nums[1]], tlm)
+        tm = tlm
+        break
+      case 'Tm':
+        tlm = tm = nums as Matrix
+        break
+      case 'T*':
+        nextLine()
+        break
+      case 'TL':
+        tl = nums[0]
+        break
+      case 'Tc':
+        tc = nums[0]
+        break
+      case 'Tw':
+        tw = nums[0]
+        break
+      case 'Tz':
+        th = nums[0] / 100
+        break
+      case 'Ts':
+        ts = nums[0]
+        break
+      case 'Tf':
+        font = fonts(a[0]?.t === 'name' ? a[0].v : '')
+        fs = nums[1]
+        break
+      case 'Tj':
+        r = show(a.slice(0, 1))
+        break
+      case 'TJ':
+        r = show(a[0]?.t === 'arr' ? a[0].v : [])
+        break
+      case "'":
+        nextLine()
+        r = show(a.slice(0, 1))
+        if (r !== null) r = 'T* ' + r
+        break
+      case '"':
+        tw = nums[0]
+        tc = nums[1]
+        nextLine()
+        r = show(a.slice(2, 3))
+        if (r !== null) r = `${nums[0]} Tw ${nums[1]} Tc T* ` + r
+        break
+      case 'BI':
+        if (hits(rects, placed(ctm, { x0: 0, y0: 0, x1: 1, y1: 1 }))) needsRaster = true
+        break
+      case 'Do': {
+        const name = a[0]?.t === 'name' ? a[0].v : ''
+        const xo = xobjects?.lookup(PDFName.of(name))
+        if (!(xo instanceof PDFRawStream)) break
+        const sub = xo.dict.lookupMaybe(PDFName.of('Subtype'), PDFName)?.asString()
+        if (sub === '/Image') {
+          if (hits(rects, placed(ctm, { x0: 0, y0: 0, x1: 1, y1: 1 }))) needsRaster = true
+        } else if (sub === '/Form') {
+          const bb = xo.dict.lookupMaybe(PDFName.of('BBox'), PDFArray)
+          const mat = xo.dict.lookupMaybe(PDFName.of('Matrix'), PDFArray)
+          const m = (mat ? [0, 1, 2, 3, 4, 5].map((k) => num(mat.lookup(k)) ?? 0) : IDENTITY) as Matrix
+          const box = bb
+            ? { x0: num(bb.lookup(0)) ?? 0, y0: num(bb.lookup(1)) ?? 0, x1: num(bb.lookup(2)) ?? 0, y1: num(bb.lookup(3)) ?? 0 }
+            : null
+          if (!box || hits(rects, placed(mul(m, ctm), box))) needsRaster = true
+        }
+        break
+      }
+    }
+    if (r !== null) replace.set(idx, r)
+  })
+
+  if (replace.size) {
+    const enc = new TextEncoder()
+    const parts: Uint8Array[] = []
+    let pos = 0
+    ops.forEach((o, idx) => {
+      const r = replace.get(idx)
+      if (r === undefined) return
+      parts.push(src.subarray(pos, o.start), enc.encode(` ${r || (o.op === "'" ? 'T*' : o.op === '"' ? 'T*' : '')} `))
+      pos = o.end
+    })
+    parts.push(src.subarray(pos))
+    const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0))
+    let k = 0
+    for (const p of parts) {
+      out.set(p, k)
+      k += p.length
+    }
+    page.node.set(PDFName.of('Contents'), doc.context.register(doc.context.flateStream(out)))
+  }
+  return { glyphs, needsRaster }
 }

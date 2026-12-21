@@ -1,4 +1,4 @@
-import { PDFDict, PDFDocument, PDFHexString, PDFName } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFHexString, PDFName } from '@cantoo/pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { buildPdf, deletePages, movePage, pagesFromSource, parsePageRange, rotatePages, type SourceFile } from './document'
 import { imagePlacement, type Annotation } from './annotations'

@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, type PDFFont } from 'pdf-lib'
+import { PDFDocument, StandardFonts, type PDFFont } from '@cantoo/pdf-lib'
 import type { FontStyle } from './textBlocks'
 
 /** Fonte padrão do PDF mais parecida com o estilo pedido. */

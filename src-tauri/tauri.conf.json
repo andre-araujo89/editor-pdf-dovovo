@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Editor de PDF",
-  "mainBinaryName": "editor-pdf",
-  "version": "0.1.0",
+  "productName": "Rubrica",
+  "mainBinaryName": "rubrica",
+  "version": "0.2.0",
   "identifier": "br.editorpdf.dovovo",
   "build": {
     "frontendDist": "../dist",
@@ -13,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "Editor de PDF",
+        "title": "Rubrica",
         "width": 1280,
         "height": 860,
         "minWidth": 800,
@@ -30,9 +30,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "Editor de PDF",
+    "publisher": "Rubrica",
     "shortDescription": "Ler, organizar, anotar, preencher e assinar PDFs",
-    "longDescription": "Editor de PDF de código aberto para ler, juntar, dividir, anotar, preencher formulários e assinar documentos PDF.",
+    "longDescription": "Rubrica: editor de PDF de código aberto para ler, juntar, dividir, anotar, preencher formulários e assinar documentos PDF.",
     "category": "Productivity",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "fileAssociations": [

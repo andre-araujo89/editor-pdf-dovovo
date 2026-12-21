@@ -1,4 +1,4 @@
-# Editor de PDF do Vovô
+# Rubrica
 
 Editor de PDF original, de código aberto, para ler, organizar e editar documentos PDF.
 Tudo roda no seu computador: os arquivos não são enviados para nenhum servidor.
@@ -8,7 +8,9 @@ Tudo roda no seu computador: os arquivos não são enviados para nenhum servidor
 Baixe o instalador na página [Releases](../../releases) do repositório:
 
 - **Windows**: o arquivo que termina em `-setup.exe`. Depois de instalado, os PDFs podem ser abertos com
-  dois cliques (escolha "Editor de PDF" em *Abrir com* e marque para usar sempre).
+  dois cliques (escolha "Rubrica" em *Abrir com* e marque para usar sempre).
+  Quem já tinha a versão antiga com o nome "Editor de PDF" pode desinstalá-la em *Configurações > Aplicativos*
+  depois de instalar o Rubrica.
 - **macOS**: o arquivo `.dmg`.
 - **Linux**: o `.deb` ou o `.AppImage`.
 
@@ -35,6 +37,19 @@ Para gerar uma nova versão, rode o fluxo **Aplicativo** em *Actions* (botão *R
   É uma assinatura visual, não uma assinatura digital com certificado
 - Desfazer e refazer (`Ctrl+Z`, `Ctrl+Y`)
 - Salvar uma cópia (`Ctrl+S`)
+- **Imprimir** (`Ctrl+P`), já com comentários, textos editados e formulários preenchidos
+- **Senha**: abre PDFs protegidos (pede a senha) e salva com senha para abrir (AES-256). Um PDF aberto com senha continua com ela ao salvar, até você trocar ou remover
+- **Tarjar**: tarja preta que apaga de vez do arquivo salvo o texto, os campos e os comentários que estão embaixo. Se a tarja passar por cima de uma imagem, aquela página é salva como imagem, para a parte tarjada da foto também sumir
+- **Cabeçalho e rodapé**: cabeçalho, rodapé, números de página (`Página {n} de {total}`), data e marca d'água em todas as páginas, sempre em pé mesmo em páginas giradas
+- **Reconhecer texto** (OCR): nas páginas escaneadas, acha o texto (português e inglês) e o grava invisível por cima da imagem, para buscar, selecionar e copiar. Funciona sem internet
+- **Exportar**: para Word (.docx), com o texto em parágrafos, negrito, itálico e tamanhos, ou como imagens PNG/JPG de cada página (96, 150 ou 300 dpi)
+- **Carimbos** (Aprovado, Pago, Recebido, Confidencial, Confere com o original…), com ou sem data
+- **Links**: área clicável que abre um endereço da internet ou vai para outra página
+- **Marcadores**: lista lateral com o índice do PDF; adicionar, renomear, mudar de nível e excluir
+- **Criar PDF de fotos**: abra ou arraste fotos (JPG, PNG, WebP…) e cada uma vira uma página A4
+- **Reduzir tamanho**: salva uma cópia menor, diminuindo as fotos (três níveis de qualidade)
+- **Recortar**: arraste sobre a parte da página que deve ficar (só esta página ou todas); um clique numa página recortada tira o recorte
+- **Certificado digital**: assina com certificado A1 (.pfx/.p12, como e-CPF e e-CNPJ), com selo visível opcional; o arquivo assinado é salvo como cópia
 - Comentar e desenhar: destacar, sublinhar, riscar, notas, caixas de texto, caneta,
   retângulo, elipse, linha e seta, com cores e espessuras. No modo **Selecionar** dá para
   mover, recolorir, editar (duplo clique em texto ou nota) e excluir (`Delete`) as marcações.

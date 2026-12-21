@@ -1,5 +1,8 @@
-import { degrees, PDFDocument } from 'pdf-lib'
-import { drawAnnotations, type Annotation } from './annotations'
+import { degrees, PDFDocument, type PDFPage } from '@cantoo/pdf-lib'
+import { addLinks, drawAnnotations, type Annotation } from './annotations'
+import { dropUnreachable } from './gc'
+import { drawDecor, hasDecor, type Decor } from './decor'
+import { writeOutline, type Bookmark } from './outline'
 import { applyFormValues, type FormValues } from './forms'
 
 /** Um arquivo PDF aberto no editor. */
@@ -8,6 +11,8 @@ export interface SourceFile {
   name: string
   bytes: Uint8Array
   pageCount: number
+  /** Senha com que o arquivo foi aberto, se tinha. Os bytes guardados já estão sem criptografia. */
+  password?: string
 }
 
 /** Uma página do documento em edição, apontando para uma página de um arquivo de origem. */
@@ -18,6 +23,8 @@ export interface PageItem {
   sourceIndex: number
   /** Rotação extra aplicada pelo usuário, em graus (múltiplo de 90). */
   rotation: number
+  /** Recorte da página: [x0, y0, x1, y1] no espaço do PDF. */
+  crop?: [number, number, number, number]
 }
 
 let counter = 0
@@ -112,7 +119,13 @@ export async function buildPdf(
   sources: ReadonlyMap<string, SourceFile>,
   annotations: readonly Annotation[] = [],
   formEdits: FormEdits = new Map(),
+  decor: Decor | null = null,
+  bookmarks?: readonly Bookmark[],
 ): Promise<Uint8Array> {
+  // Páginas com tarja sobre imagens: viram imagem no fim, para nada ficar por baixo.
+  const raster: number[] = []
+  const decorFonts = new Map()
+  const outPages = new Map<string, PDFPage>()
   const first = pages[0] && sources.get(pages[0].sourceId)
   if (first && isWholeSource(pages, first)) {
     const doc = await PDFDocument.load(first.bytes, { ignoreEncryption: true })
@@ -122,10 +135,16 @@ export async function buildPdf(
     for (let i = 0; i < pages.length; i++) {
       const page = docPages[i]
       page.setRotation(degrees(normalizeRotation(page.getRotation().angle + pages[i].rotation)))
+      applyCrop(page, pages[i].crop)
       const anns = annotations.filter((a) => a.pageId === pages[i].id)
-      if (anns.length) await drawAnnotations(doc, page, anns)
+      if (anns.length && (await drawAnnotations(doc, page, anns)).rasterRects.length) raster.push(i)
+      if (hasDecor(decor)) await drawDecor(doc, page, decor, i, pages.length, decorFonts)
+      outPages.set(pages[i].id, page)
     }
-    return doc.save()
+    addLinks(doc, annotations, outPages)
+    if (bookmarks) writeOutline(doc, outlineItems(bookmarks, outPages))
+    dropUnreachable(doc)
+    return finish(await doc.save(), raster)
   }
 
   const out = await PDFDocument.create()
@@ -150,9 +169,40 @@ export async function buildPdf(
     const [copied] = await out.copyPages(src, [page.sourceIndex])
     const base = copied.getRotation().angle
     copied.setRotation(degrees(normalizeRotation(base + page.rotation)))
+    applyCrop(copied, page.crop)
     out.addPage(copied)
     const anns = annotations.filter((a) => a.pageId === page.id)
-    if (anns.length) await drawAnnotations(out, copied, anns)
+    if (anns.length && (await drawAnnotations(out, copied, anns)).rasterRects.length) raster.push(out.getPageCount() - 1)
+    if (hasDecor(decor)) await drawDecor(out, copied, decor, out.getPageCount() - 1, pages.length, decorFonts)
+    outPages.set(page.id, copied)
   }
-  return out.save()
+  addLinks(out, annotations, outPages)
+  if (bookmarks) writeOutline(out, outlineItems(bookmarks, outPages))
+  dropUnreachable(out)
+  return finish(await out.save(), raster)
+}
+
+async function finish(bytes: Uint8Array, raster: number[]): Promise<Uint8Array> {
+  if (!raster.length) return bytes
+  const { rasterizePages } = await import('./rasterize')
+  return rasterizePages(bytes, raster)
+}
+
+function outlineItems(bookmarks: readonly Bookmark[], pages: Map<string, PDFPage>) {
+  return bookmarks.flatMap((b) => {
+    const page = pages.get(b.pageId)
+    return page ? [{ title: b.title, page, level: b.level }] : []
+  })
+}
+
+/** Recorte: a área visível (CropBox) passa a ser só a escolhida, dentro da página. */
+function applyCrop(page: PDFPage, crop: PageItem['crop']): void {
+  if (!crop) return
+  const box = page.getCropBox()
+  const x0 = Math.max(crop[0], box.x)
+  const y0 = Math.max(crop[1], box.y)
+  const x1 = Math.min(crop[2], box.x + box.width)
+  const y1 = Math.min(crop[3], box.y + box.height)
+  if (x1 - x0 < 1 || y1 - y0 < 1) return
+  page.setCropBox(x0, y0, x1 - x0, y1 - y0)
 }
