@@ -214,7 +214,7 @@ export function AnnotationLayer(props: Props) {
     if (tool === 'text' || tool === 'note') return
     e.preventDefault()
     svgRef.current!.setPointerCapture(e.pointerId)
-    const base = { id: newId('ann'), pageId, color: tool === 'whiteout' ? '#ffffff' : style.color }
+    const base = { id: newId('ann'), pageId, color: tool === 'whiteout' ? '#ffffff' : tool === 'redact' ? '#000000' : style.color }
     const ann: Annotation =
       tool === 'ink'
         ? { ...base, type: 'ink', points: [pt], width: style.width }
@@ -474,7 +474,7 @@ function insideCover(a: TextEditAnnotation, b: TextBlock): boolean {
   return cx >= Math.min(p[0], q[0]) && cx <= Math.max(p[0], q[0]) && cy >= Math.min(p[1], q[1]) && cy <= Math.max(p[1], q[1])
 }
 
-type BoxTool = 'highlight' | 'underline' | 'strike' | 'rect' | 'ellipse' | 'whiteout'
+type BoxTool = 'highlight' | 'underline' | 'strike' | 'rect' | 'ellipse' | 'whiteout' | 'redact'
 
 function screenBoxOf(ann: Annotation & { a: Pt; b: Pt }, viewport: PageViewport) {
   const [x1, y1] = viewport.convertToViewportPoint(ann.a[0], ann.a[1]) as Pt
@@ -536,6 +536,15 @@ function AnnotationShape({ ann, viewport, selected }: { ann: Annotation; viewpor
           strokeDasharray="4 3"
           strokeWidth={selected ? 0 : 1}
         />
+      )
+    }
+    case 'redact': {
+      const r = screenBox(ann.a, ann.b)
+      return (
+        <g {...common}>
+          <title>Tarja: ao salvar, o que está aqui é apagado do arquivo</title>
+          <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="#000" fillOpacity={0.82} stroke="#e53935" strokeWidth={1.5} />
+        </g>
       )
     }
     case 'image': {

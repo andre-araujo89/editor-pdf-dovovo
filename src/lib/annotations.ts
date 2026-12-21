@@ -1,10 +1,13 @@
-import { removeTextInRects } from './contentStream'
+import { redactInRects, removeTextInRects, type Rect } from './contentStream'
 import { standardFontFor } from './fonts'
 import type { FontStyle } from './textBlocks'
 import {
   BlendMode,
   degrees,
+  PDFArray,
+  PDFDict,
   PDFHexString,
+  PDFNumber,
   PDFName,
   rgb,
   StandardFonts,
@@ -29,6 +32,7 @@ export type Tool =
   | 'text'
   | 'note'
   | 'whiteout'
+  | 'redact'
   | 'image'
   | 'edittext'
 
@@ -41,7 +45,7 @@ interface Base {
 
 /** Marcações definidas por dois cantos opostos. */
 export interface BoxAnnotation extends Base {
-  type: 'highlight' | 'underline' | 'strike' | 'rect' | 'ellipse' | 'whiteout'
+  type: 'highlight' | 'underline' | 'strike' | 'rect' | 'ellipse' | 'whiteout' | 'redact'
   a: Pt
   b: Pt
   width: number
@@ -118,7 +122,9 @@ export type Annotation =
 
 /** Marcações que podem ser redimensionadas pelo canto. */
 export function isResizable(ann: Annotation): ann is BoxAnnotation | ImageAnnotation {
-  return ['rect', 'ellipse', 'whiteout', 'image'].includes(ann.type) || (ann.type === 'highlight' && !('lines' in ann && ann.lines))
+  return (
+    ['rect', 'ellipse', 'whiteout', 'redact', 'image'].includes(ann.type) || (ann.type === 'highlight' && !('lines' in ann && ann.lines))
+  )
 }
 
 export const NOTE_SIZE = 20
@@ -208,9 +214,17 @@ function safeText(font: PDFFont, text: string): string {
  * Desenha as marcações na página. Notas viram anotações de comentário do PDF
  * (aparecem como ícone em outros leitores); o resto é aplicado ao conteúdo da página.
  */
-export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Annotation[]): Promise<void> {
+export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Annotation[]): Promise<{ rasterRects: Rect[] }> {
   let font: PDFFont | null = null
   const fonts = new Map<StandardFonts, PDFFont>()
+  // Tarjas primeiro: apagam letras, comentários e campos que estão por baixo.
+  const redactions = anns.filter((a) => a.type === 'redact').map((a) => toRect(boxOf((a as BoxAnnotation).a, (a as BoxAnnotation).b)))
+  let rasterRects: Rect[] = []
+  if (redactions.length) {
+    const res = redactInRects(doc, page, redactions)
+    removeAnnotsIn(page, redactions)
+    if (res.needsRaster) rasterRects = redactions
+  }
   // Primeiro apaga do conteúdo da página o texto original que foi editado
   // (antes de qualquer desenho, que acrescenta conteúdo novo à página).
   const needsCover = new Set<string>()
@@ -253,7 +267,8 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
         }
         break
       }
-      case 'whiteout': {
+      case 'whiteout':
+      case 'redact': {
         const r = boxOf(ann.a, ann.b)
         page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color })
         break
@@ -369,5 +384,30 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
         break
       }
     }
+  }
+  return { rasterRects }
+}
+
+function toRect(r: { x: number; y: number; w: number; h: number }): Rect {
+  return { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }
+}
+
+/** Tira da página os comentários, links e campos que encostam nas áreas da tarja. */
+function removeAnnotsIn(page: PDFPage, rects: Rect[]): void {
+  const annots = page.node.Annots()
+  if (!annots) return
+  for (let i = annots.size() - 1; i >= 0; i--) {
+    const dict = annots.lookupMaybe(i, PDFDict)
+    const r = dict?.lookupMaybe(PDFName.of('Rect'), PDFArray)
+    if (!r) continue
+    const [x0, y0, x1, y1] = [0, 1, 2, 3].map((k) => (r.lookup(k) as PDFNumber | undefined)?.asNumber() ?? 0)
+    const box = { x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1) }
+    if (!rects.some((q) => box.x0 < q.x1 && box.x1 > q.x0 && box.y0 < q.y1 && box.y1 > q.y0)) continue
+    // Campo de formulário: o valor também fica no campo, não só no desenho.
+    for (let d: PDFDict | undefined = dict; d; d = d.lookupMaybe(PDFName.of('Parent'), PDFDict)) {
+      d.delete(PDFName.of('V'))
+      d.delete(PDFName.of('AP'))
+    }
+    annots.remove(i)
   }
 }

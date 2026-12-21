@@ -64,6 +64,11 @@ const TOOLS: { tool: Tool; label: string; title: string }[] = [
     label: 'Cobrir',
     title: 'Caixa branca para cobrir conteúdo. O texto por baixo continua no arquivo.',
   },
+  {
+    tool: 'redact',
+    label: 'Tarjar',
+    title: 'Tarja preta: ao salvar, o texto, as imagens e os campos que estão embaixo são apagados do arquivo de vez',
+  },
   { tool: 'ink', label: 'Caneta', title: 'Desenho à mão livre' },
   { tool: 'rect', label: 'Retângulo', title: 'Retângulo' },
   { tool: 'ellipse', label: 'Elipse', title: 'Elipse' },
