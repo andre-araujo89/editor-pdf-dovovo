@@ -24,12 +24,14 @@ import { baseName, readFile } from './lib/files'
 import { dirOf, filePaths, isDesktop, listenForOpenedFiles, saveFile, saveMany, setWindowTitle } from './lib/platform'
 import { openForView, pageTextBoxes, type PdfDoc } from './lib/pdfjs'
 import type { TextBox } from './lib/textSnap'
-import { loadImageFile } from './lib/images'
+import { imagesToPdf, isImageFile, loadImageFile } from './lib/images'
 import { printPdf } from './lib/print'
 import { isEncrypted, protectPdf, unlockPdf, WrongPasswordError } from './lib/security'
 import { AskPasswordDialog, ProtectDialog } from './components/PasswordDialog'
 import { DecorDialog } from './components/DecorDialog'
 import { ExportDialog, type ExportChoice } from './components/ExportDialog'
+import { CompressDialog } from './components/CompressDialog'
+import type { Quality } from './lib/compress'
 import { DecorPreview } from './components/DecorPreview'
 import { BookmarksPanel } from './components/BookmarksPanel'
 import { readOutline, type Bookmark } from './lib/outline'
@@ -45,6 +47,7 @@ type Dialog =
   | { kind: 'protect' }
   | { kind: 'decor' }
   | { kind: 'export' }
+  | { kind: 'compress' }
   | { kind: 'new-link'; draft: LinkAnnotation }
   | { kind: 'bookmark'; existing?: Bookmark }
   | { kind: 'new-text'; type: 'text' | 'note'; pageId: string; at: Pt; rot: number }
@@ -267,7 +270,24 @@ export default function App() {
   }
 
   async function openFiles(files: File[], mode: 'replace' | 'append') {
-    const pdfs = files.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
+    // Imagens seguidas viram um PDF com uma página por imagem.
+    const pdfs: File[] = []
+    let imgs: File[] = []
+    const flush = async () => {
+      if (imgs.length) pdfs.push(await imagesToPdf(imgs))
+      imgs = []
+    }
+    for (const f of files) {
+      if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+        await flush()
+        pdfs.push(f)
+      } else if (isImageFile(f)) imgs.push(f)
+    }
+    try {
+      await flush()
+    } catch {
+      setStatus('Não foi possível abrir uma das imagens.')
+    }
     if (pdfs.length === 0) return
     setStatus('Abrindo…')
     const { srcs, views, infos } = await loadFiles(pdfs)
@@ -410,6 +430,30 @@ export default function App() {
       setStatus(`Erro ao reconhecer o texto: ${(e as Error).message}`)
     } finally {
       setOcrBusy(false)
+    }
+  }
+
+  async function compressDoc(q: Quality) {
+    if (!hasDoc) return
+    setStatus('Reduzindo o tamanho…')
+    try {
+      const original = await buildPdf(pages, sources, annots, formEdits, decor, bookmarks)
+      const { compressPdf } = await import('./lib/compress')
+      const small = await protectPdf(
+        await compressPdf(original, q, (done, total) => setStatus(`Reduzindo o tamanho: imagem ${Math.min(done + 1, total)} de ${total}…`)),
+        savePassword,
+      )
+      const where = await saveFile(small, `${title}-reduzido.pdf`, docDir)
+      const mb = (n: number) => (n / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' MB'
+      if (where !== null)
+        setStatus(
+          small.length < original.length * 0.98
+            ? `Arquivo reduzido de ${mb(original.length)} para ${mb(small.length)}${isDesktop ? ` e salvo em ${where}` : ''}.`
+            : `Este arquivo já estava compacto (${mb(small.length)}); a cópia foi salva assim mesmo.`,
+        )
+      else setStatus(null)
+    } catch (e) {
+      setStatus(`Erro ao reduzir: ${(e as Error).message}`)
     }
   }
 
@@ -638,6 +682,9 @@ export default function App() {
           <button onClick={() => setDialog({ kind: 'export' })} disabled={!hasDoc} title="Exportar para Word ou como imagens">
             Exportar
           </button>
+          <button onClick={() => setDialog({ kind: 'compress' })} disabled={!hasDoc} title="Salvar uma cópia menor do PDF">
+            Reduzir tamanho
+          </button>
         </div>
         <div className="group">
           <button onClick={() => rotate(-90)} disabled={!hasDoc} title="Girar para a esquerda">
@@ -691,7 +738,7 @@ export default function App() {
         <input
           ref={openInput}
           type="file"
-          accept="application/pdf,.pdf"
+          accept="application/pdf,.pdf,image/*"
           multiple
           hidden
           onChange={(e) => {
@@ -720,7 +767,7 @@ export default function App() {
         <input
           ref={insertInput}
           type="file"
-          accept="application/pdf,.pdf"
+          accept="application/pdf,.pdf,image/*"
           multiple
           hidden
           onChange={(e) => {
@@ -939,7 +986,10 @@ export default function App() {
         <main className="empty">
           <div>
             <h1>Abra um PDF para começar</h1>
-            <p>Arraste arquivos PDF para cá ou clique em Abrir. Você pode abrir vários de uma vez para juntá-los.</p>
+            <p>
+              Arraste PDFs ou fotos (JPG, PNG…) para cá, ou clique em Abrir. Vários arquivos de uma vez viram um só documento; cada foto
+              vira uma página.
+            </p>
             <button className="primary" onClick={() => openInput.current?.click()}>
               Abrir PDF
             </button>
@@ -1051,6 +1101,15 @@ export default function App() {
             }
             setDialog(null)
             return null
+          }}
+        />
+      )}
+      {dialog?.kind === 'compress' && (
+        <CompressDialog
+          onCancel={() => setDialog(null)}
+          onConfirm={(q) => {
+            setDialog(null)
+            void compressDoc(q)
           }}
         />
       )}

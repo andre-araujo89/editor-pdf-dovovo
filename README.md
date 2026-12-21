@@ -46,6 +46,8 @@ Para gerar uma nova versão, rode o fluxo **Aplicativo** em *Actions* (botão *R
 - **Carimbos** (Aprovado, Pago, Recebido, Confidencial, Confere com o original…), com ou sem data
 - **Links**: área clicável que abre um endereço da internet ou vai para outra página
 - **Marcadores**: lista lateral com o índice do PDF; adicionar, renomear, mudar de nível e excluir
+- **Criar PDF de fotos**: abra ou arraste fotos (JPG, PNG, WebP…) e cada uma vira uma página A4
+- **Reduzir tamanho**: salva uma cópia menor, diminuindo as fotos (três níveis de qualidade)
 - Comentar e desenhar: destacar, sublinhar, riscar, notas, caixas de texto, caneta,
   retângulo, elipse, linha e seta, com cores e espessuras. No modo **Selecionar** dá para
   mover, recolorir, editar (duplo clique em texto ou nota) e excluir (`Delete`) as marcações.
