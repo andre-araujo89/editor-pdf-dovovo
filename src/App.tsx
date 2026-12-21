@@ -8,7 +8,7 @@ import { SignatureDialog } from './components/SignatureDialog'
 import { TextDialog } from './components/TextDialog'
 import { Thumbnails } from './components/Thumbnails'
 import logo from './assets/logo.svg'
-import type { Annotation, Pt, Tool } from './lib/annotations'
+import type { Annotation, LinkAnnotation, Pt, Tool } from './lib/annotations'
 import {
   buildPdf,
   deletePages,
@@ -31,6 +31,8 @@ import { AskPasswordDialog, ProtectDialog } from './components/PasswordDialog'
 import { DecorDialog } from './components/DecorDialog'
 import { ExportDialog, type ExportChoice } from './components/ExportDialog'
 import { DecorPreview } from './components/DecorPreview'
+import { BookmarksPanel } from './components/BookmarksPanel'
+import { readOutline, type Bookmark } from './lib/outline'
 import { hasDecor, type Decor } from './lib/decor'
 import { readForm, type FormInfo, type FormValue, type FormValues } from './lib/forms'
 
@@ -43,6 +45,8 @@ type Dialog =
   | { kind: 'protect' }
   | { kind: 'decor' }
   | { kind: 'export' }
+  | { kind: 'new-link'; draft: LinkAnnotation }
+  | { kind: 'bookmark'; existing?: Bookmark }
   | { kind: 'new-text'; type: 'text' | 'note'; pageId: string; at: Pt; rot: number }
   | { kind: 'edit-text'; ann: Annotation & { type: 'text' | 'note' } }
   | null
@@ -75,11 +79,25 @@ const TOOLS: { tool: Tool; label: string; title: string }[] = [
     label: 'Tarjar',
     title: 'Tarja preta: ao salvar, o texto, as imagens e os campos que estão embaixo são apagados do arquivo de vez',
   },
+  { tool: 'stamp', label: 'Carimbo', title: 'Carimbo: escolha o modelo ao lado e clique (ou arraste) na página' },
+  { tool: 'link', label: 'Link', title: 'Link: arraste sobre a área que vai ser clicável e informe o endereço ou a página' },
   { tool: 'ink', label: 'Caneta', title: 'Desenho à mão livre' },
   { tool: 'rect', label: 'Retângulo', title: 'Retângulo' },
   { tool: 'ellipse', label: 'Elipse', title: 'Elipse' },
   { tool: 'line', label: 'Linha', title: 'Linha' },
   { tool: 'arrow', label: 'Seta', title: 'Seta' },
+]
+
+const STAMPS: { text: string; color: string }[] = [
+  { text: 'APROVADO', color: '#1b8a3a' },
+  { text: 'REPROVADO', color: '#c62828' },
+  { text: 'RECEBIDO', color: '#1e63d6' },
+  { text: 'PAGO', color: '#1b8a3a' },
+  { text: 'CONFIDENCIAL', color: '#c62828' },
+  { text: 'CONFERE COM O ORIGINAL', color: '#1e63d6' },
+  { text: 'CANCELADO', color: '#c62828' },
+  { text: 'CÓPIA', color: '#555c66' },
+  { text: 'RASCUNHO', color: '#555c66' },
 ]
 
 const COLORS = ['#ffeb3b', '#4caf50', '#03a9f4', '#e53935', '#9c27b0', '#000000']
@@ -134,10 +152,18 @@ export default function App() {
   const [title, setTitle] = useState('documento')
   const [showSearch, setShowSearch] = useState(false)
   const [dialog, setDialog] = useState<Dialog>(null)
+  const [stampIdx, setStampIdx] = useState(0)
+  const [stampDate, setStampDate] = useState(true)
+  const stamp = useMemo(
+    () => ({ ...STAMPS[stampIdx], text: STAMPS[stampIdx].text + (stampDate ? ' ' + new Date().toLocaleDateString('pt-BR') : '') }),
+    [stampIdx, stampDate],
+  )
   // Senha que o PDF salvo vai pedir para abrir (null = sem senha).
   const [savePassword, setSavePassword] = useState<string | null>(null)
   // Cabeçalho, rodapé, números e marca d'água (null = nada).
   const [decor, setDecor] = useState<Decor | null>(null)
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([])
+  const [sideTab, setSideTab] = useState<'pages' | 'bookmarks'>('pages')
   const [askPw, setAskPw] = useState<{ fileName: string; wrong: boolean; resolve: (pw: string | null) => void } | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -247,6 +273,15 @@ export default function App() {
     const { srcs, views, infos } = await loadFiles(pdfs)
     if (srcs.length === 0) return
     const newPages = srcs.flatMap(pagesFromSource)
+    // Marcadores que os arquivos já tinham, ligados às páginas novas.
+    const newBookmarks: Bookmark[] = []
+    for (const [id, view] of views) {
+      const srcPages = newPages.filter((pg) => pg.sourceId === id)
+      for (const o of await readOutline(view)) {
+        const pg = srcPages[o.pageIndex]
+        if (pg) newBookmarks.push({ id: newId('bm'), title: o.title, pageId: pg.id, level: o.level })
+      }
+    }
     if (mode === 'replace' || !hasDoc) {
       docs.forEach((d) => void d.loadingTask.destroy())
       setSources(new Map(srcs.map((s) => [s.id, s])))
@@ -257,6 +292,7 @@ export default function App() {
       setFormEdits(new Map())
       setSavePassword(srcs[0].password ?? null)
       setDecor(null)
+      setBookmarks(newBookmarks)
       setSnap({ pages: newPages, annots: [] })
       setSelectedAnn(null)
       setHistory([])
@@ -265,6 +301,7 @@ export default function App() {
       setCurrent(0)
       setTitle(baseName(srcs[0].name) + (srcs.length > 1 ? '-mesclado' : ''))
     } else {
+      setBookmarks((b) => [...b, ...newBookmarks])
       setSources((m) => new Map([...m, ...srcs.map((s) => [s.id, s] as const)]))
       setDocs((m) => new Map([...m, ...views]))
       setForms((m) => new Map([...m, ...infos]))
@@ -302,14 +339,14 @@ export default function App() {
     if (!hasDoc) return
     setStatus('Gerando PDF…')
     try {
-      const bytes = await protectPdf(await buildPdf(pages, sources, annots, formEdits, decor), savePassword)
+      const bytes = await protectPdf(await buildPdf(pages, sources, annots, formEdits, decor, bookmarks), savePassword)
       const where = await saveFile(bytes, `${title}.pdf`, docDir)
       const lock = savePassword ? ' (protegido com senha)' : ''
       setStatus(where === null ? null : isDesktop ? `PDF salvo em ${where}${lock}` : `PDF salvo${lock}.`)
     } catch (e) {
       setStatus(`Erro ao salvar: ${(e as Error).message}`)
     }
-  }, [hasDoc, pages, sources, annots, formEdits, title, docDir, savePassword, decor])
+  }, [hasDoc, pages, sources, annots, formEdits, title, docDir, savePassword, decor, bookmarks])
 
   const [ocrBusy, setOcrBusy] = useState(false)
 
@@ -380,7 +417,7 @@ export default function App() {
     if (!hasDoc) return
     setStatus('Preparando a exportação…')
     try {
-      const pdf = await buildPdf(pages, sources, annots, formEdits, decor)
+      const pdf = await buildPdf(pages, sources, annots, formEdits, decor, bookmarks)
       const { exportDocx, exportImages } = await import('./lib/export')
       const progress = (done: number, total: number) => setStatus(`Exportando: página ${done + 1} de ${total}…`)
       if (choice.kind === 'docx') {
@@ -405,14 +442,14 @@ export default function App() {
     if (!hasDoc) return
     setStatus('Preparando a impressão…')
     try {
-      await printPdf(await buildPdf(pages, sources, annots, formEdits, decor), (done, total) =>
+      await printPdf(await buildPdf(pages, sources, annots, formEdits, decor, bookmarks), (done, total) =>
         setStatus(`Preparando a impressão… página ${Math.min(done + 1, total)} de ${total}`),
       )
       setStatus(null)
     } catch (e) {
       setStatus(`Erro ao imprimir: ${(e as Error).message}`)
     }
-  }, [hasDoc, pages, sources, annots, formEdits, decor])
+  }, [hasDoc, pages, sources, annots, formEdits, decor, bookmarks])
 
   const goTo = useCallback(
     (index: number) => {
@@ -731,6 +768,25 @@ export default function App() {
               )
             })}
           </div>
+          <label className="group" title="Modelo do carimbo">
+            <span className="muted">Carimbo</span>
+            <select
+              value={stampIdx}
+              onChange={(e) => {
+                setStampIdx(Number(e.target.value))
+                setTool('stamp')
+              }}
+            >
+              {STAMPS.map((st, i) => (
+                <option key={st.text} value={i}>
+                  {st.text}
+                </option>
+              ))}
+            </select>
+            <label className="muted" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input type="checkbox" checked={stampDate} onChange={(e) => setStampDate(e.target.checked)} /> com data
+            </label>
+          </label>
           <label className="group">
             <span className="muted">Espessura</span>
             <select value={style.width} onChange={(e) => setStyle({ ...style, width: Number(e.target.value) })}>
@@ -765,18 +821,45 @@ export default function App() {
       {hasDoc ? (
         <main className="workspace">
           <aside className="sidebar">
-            <Thumbnails
-              pages={pages}
-              docs={docs}
-              selected={selected}
-              current={current}
-              onSelect={select}
-              onOpen={goTo}
-              onMove={(from, to) => {
-                commit(movePage(pages, from, to))
-                setCurrent(to)
-              }}
-            />
+            <div className="side-tabs" role="tablist">
+              <button role="tab" className={sideTab === 'pages' ? 'active' : undefined} onClick={() => setSideTab('pages')}>
+                Páginas
+              </button>
+              <button role="tab" className={sideTab === 'bookmarks' ? 'active' : undefined} onClick={() => setSideTab('bookmarks')}>
+                Marcadores
+              </button>
+            </div>
+            {sideTab === 'bookmarks' && (
+              <BookmarksPanel
+                bookmarks={bookmarks}
+                pageIndex={new Map(pages.map((pg, i) => [pg.id, i]))}
+                onGo={goTo}
+                onAdd={() => setDialog({ kind: 'bookmark' })}
+                onRename={(b) => setDialog({ kind: 'bookmark', existing: b })}
+                onDelete={(id) => setBookmarks((list) => list.filter((b) => b.id !== id))}
+                onIndent={(id, delta) =>
+                  setBookmarks((list) =>
+                    list.map((b, i) =>
+                      b.id === id ? { ...b, level: Math.max(0, Math.min(b.level + delta, i > 0 ? list[i - 1].level + 1 : 0)) } : b,
+                    ),
+                  )
+                }
+              />
+            )}
+            {sideTab === 'pages' && (
+              <Thumbnails
+                pages={pages}
+                docs={docs}
+                selected={selected}
+                current={current}
+                onSelect={select}
+                onOpen={goTo}
+                onMove={(from, to) => {
+                  commit(movePage(pages, from, to))
+                  setCurrent(to)
+                }}
+              />
+            )}
           </aside>
           <section
             className="viewer"
@@ -819,6 +902,8 @@ export default function App() {
                               }
                             }}
                             pendingImage={tool === 'image' ? pendingImage : null}
+                            stamp={stamp}
+                            onRequestLink={(draft) => setDialog({ kind: 'new-link', draft })}
                             loadTextBoxes={textLoader(p.sourceId, p.sourceIndex)}
                             onUpdate={updateAnn}
                             onDelete={deleteAnn}
@@ -878,7 +963,7 @@ export default function App() {
           onConfirm={(value) => {
             try {
               const picked = parsePageRange(value, pages.length).map((i) => pages[i])
-              void buildPdf(picked, sources, annots, formEdits, decor)
+              void buildPdf(picked, sources, annots, formEdits, decor, bookmarks)
                 .then((b) => protectPdf(b, savePassword))
                 .then((b) => saveFile(b, `${title}-paginas.pdf`, docDir))
                 .then((where) => where && setStatus('Páginas extraídas e salvas.'))
@@ -908,12 +993,62 @@ export default function App() {
               for (let i = 0; i < parts.length; i++) {
                 files.push({
                   name: `${title}-parte${i + 1}.pdf`,
-                  bytes: await protectPdf(await buildPdf(parts[i], sources, annots, formEdits, decor), savePassword),
+                  bytes: await protectPdf(await buildPdf(parts[i], sources, annots, formEdits, decor, bookmarks), savePassword),
                 })
               }
               const where = await saveMany(files)
               if (where) setStatus(`${parts.length} arquivo(s) salvo(s)${isDesktop ? ` em ${where}` : ''}.`)
             })()
+            setDialog(null)
+            return null
+          }}
+        />
+      )}
+      {dialog?.kind === 'bookmark' && (
+        <RangeDialog
+          title={dialog.existing ? 'Renomear marcador' : `Marcador da página ${current + 1}`}
+          description="Nome do marcador, como aparece no índice lateral."
+          initial={dialog.existing?.title ?? ''}
+          confirmLabel={dialog.existing ? 'Renomear' : 'Adicionar'}
+          onCancel={() => setDialog(null)}
+          onConfirm={(value) => {
+            const title = value.trim()
+            if (!title) return 'Digite um nome.'
+            const ex = dialog.existing
+            if (ex) setBookmarks((list) => list.map((b) => (b.id === ex.id ? { ...b, title } : b)))
+            else {
+              const pg = pages[current]
+              const order = new Map(pages.map((p, i) => [p.id, i]))
+              setBookmarks((list) => {
+                // Entra na posição da página, depois dos marcadores das páginas anteriores.
+                const at = list.findIndex((b) => (order.get(b.pageId) ?? -1) > current)
+                const item = { id: newId('bm'), title, pageId: pg.id, level: 0 }
+                return at < 0 ? [...list, item] : [...list.slice(0, at), item, ...list.slice(at)]
+              })
+            }
+            setDialog(null)
+            return null
+          }}
+        />
+      )}
+      {dialog?.kind === 'new-link' && (
+        <RangeDialog
+          title="Link"
+          description="Para onde o link leva? Digite um endereço da internet (ex.: www.gov.br) ou o número de uma página deste documento."
+          initial=""
+          confirmLabel="Criar link"
+          onCancel={() => setDialog(null)}
+          onConfirm={(value) => {
+            const v = value.trim()
+            if (!v) return 'Digite um endereço ou um número de página.'
+            if (/^\d+$/.test(v)) {
+              const n = Number(v)
+              if (n < 1 || n > pages.length) return `Este documento tem páginas de 1 a ${pages.length}.`
+              addAnn({ ...dialog.draft, targetPageId: pages[n - 1].id })
+            } else {
+              const url = /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : /@/.test(v) && !v.includes('/') ? `mailto:${v}` : `https://${v}`
+              addAnn({ ...dialog.draft, url })
+            }
             setDialog(null)
             return null
           }}

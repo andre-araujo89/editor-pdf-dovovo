@@ -1,7 +1,8 @@
-import { degrees, PDFDocument } from '@cantoo/pdf-lib'
-import { drawAnnotations, type Annotation } from './annotations'
+import { degrees, PDFDocument, type PDFPage } from '@cantoo/pdf-lib'
+import { addLinks, drawAnnotations, type Annotation } from './annotations'
 import { dropUnreachable } from './gc'
 import { drawDecor, hasDecor, type Decor } from './decor'
+import { writeOutline, type Bookmark } from './outline'
 import { applyFormValues, type FormValues } from './forms'
 
 /** Um arquivo PDF aberto no editor. */
@@ -117,10 +118,12 @@ export async function buildPdf(
   annotations: readonly Annotation[] = [],
   formEdits: FormEdits = new Map(),
   decor: Decor | null = null,
+  bookmarks?: readonly Bookmark[],
 ): Promise<Uint8Array> {
   // Páginas com tarja sobre imagens: viram imagem no fim, para nada ficar por baixo.
   const raster: number[] = []
   const decorFonts = new Map()
+  const outPages = new Map<string, PDFPage>()
   const first = pages[0] && sources.get(pages[0].sourceId)
   if (first && isWholeSource(pages, first)) {
     const doc = await PDFDocument.load(first.bytes, { ignoreEncryption: true })
@@ -133,7 +136,10 @@ export async function buildPdf(
       const anns = annotations.filter((a) => a.pageId === pages[i].id)
       if (anns.length && (await drawAnnotations(doc, page, anns)).rasterRects.length) raster.push(i)
       if (hasDecor(decor)) await drawDecor(doc, page, decor, i, pages.length, decorFonts)
+      outPages.set(pages[i].id, page)
     }
+    addLinks(doc, annotations, outPages)
+    if (bookmarks) writeOutline(doc, outlineItems(bookmarks, outPages))
     dropUnreachable(doc)
     return finish(await doc.save(), raster)
   }
@@ -164,7 +170,10 @@ export async function buildPdf(
     const anns = annotations.filter((a) => a.pageId === page.id)
     if (anns.length && (await drawAnnotations(out, copied, anns)).rasterRects.length) raster.push(out.getPageCount() - 1)
     if (hasDecor(decor)) await drawDecor(out, copied, decor, out.getPageCount() - 1, pages.length, decorFonts)
+    outPages.set(page.id, copied)
   }
+  addLinks(out, annotations, outPages)
+  if (bookmarks) writeOutline(out, outlineItems(bookmarks, outPages))
   dropUnreachable(out)
   return finish(await out.save(), raster)
 }
@@ -173,4 +182,11 @@ async function finish(bytes: Uint8Array, raster: number[]): Promise<Uint8Array> 
   if (!raster.length) return bytes
   const { rasterizePages } = await import('./rasterize')
   return rasterizePages(bytes, raster)
+}
+
+function outlineItems(bookmarks: readonly Bookmark[], pages: Map<string, PDFPage>) {
+  return bookmarks.flatMap((b) => {
+    const page = pages.get(b.pageId)
+    return page ? [{ title: b.title, page, level: b.level }] : []
+  })
 }

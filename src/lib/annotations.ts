@@ -8,6 +8,7 @@ import {
   PDFDict,
   PDFHexString,
   PDFNumber,
+  PDFString,
   PDFName,
   rgb,
   StandardFonts,
@@ -33,6 +34,8 @@ export type Tool =
   | 'note'
   | 'whiteout'
   | 'redact'
+  | 'stamp'
+  | 'link'
   | 'image'
   | 'edittext'
 
@@ -61,6 +64,26 @@ export interface ImageAnnotation extends Base {
   src: string
   /** Rotação total da página na tela quando a imagem foi inserida, para ela aparecer em pé. */
   rot: number
+}
+
+/** Carimbo: texto em negrito dentro de uma moldura, que ocupa a caixa a-b. */
+export interface StampAnnotation extends Base {
+  type: 'stamp'
+  a: Pt
+  b: Pt
+  text: string
+  /** Rotação da página na tela quando o carimbo foi posto, para ele aparecer em pé. */
+  rot: number
+}
+
+/** Área clicável: abre um endereço da internet ou vai para uma página do documento. */
+export interface LinkAnnotation extends Base {
+  type: 'link'
+  a: Pt
+  b: Pt
+  url?: string
+  /** Página de destino (PageItem.id). */
+  targetPageId?: string
 }
 
 export interface LineAnnotation extends Base {
@@ -119,11 +142,14 @@ export type Annotation =
   | NoteAnnotation
   | ImageAnnotation
   | TextEditAnnotation
+  | StampAnnotation
+  | LinkAnnotation
 
 /** Marcações que podem ser redimensionadas pelo canto. */
-export function isResizable(ann: Annotation): ann is BoxAnnotation | ImageAnnotation {
+export function isResizable(ann: Annotation): ann is BoxAnnotation | ImageAnnotation | StampAnnotation | LinkAnnotation {
   return (
-    ['rect', 'ellipse', 'whiteout', 'redact', 'image'].includes(ann.type) || (ann.type === 'highlight' && !('lines' in ann && ann.lines))
+    ['rect', 'ellipse', 'whiteout', 'redact', 'image', 'stamp', 'link'].includes(ann.type) ||
+    (ann.type === 'highlight' && !('lines' in ann && ann.lines))
   )
 }
 
@@ -151,6 +177,8 @@ export function moveAnnotation(ann: Annotation, dx: number, dy: number): Annotat
     case 'line':
     case 'arrow':
     case 'image':
+    case 'stamp':
+    case 'link':
       return { ...ann, a: mv(ann.a), b: mv(ann.b) }
     default:
       return {
@@ -273,6 +301,15 @@ export async function drawAnnotations(doc: PDFDocument, page: PDFPage, anns: Ann
         page.drawRectangle({ x: r.x, y: r.y, width: r.w, height: r.h, color })
         break
       }
+      case 'stamp': {
+        const bold = fonts.get(StandardFonts.HelveticaBold) ?? (await doc.embedFont(StandardFonts.HelveticaBold))
+        fonts.set(StandardFonts.HelveticaBold, bold)
+        drawStamp(page, ann, bold)
+        break
+      }
+      case 'link':
+        // Os links entram depois, quando todas as páginas já existem (ver addLinks).
+        break
       case 'image': {
         const img = ann.src.startsWith('data:image/jpeg')
           ? await doc.embedJpg(dataUrlBytes(ann.src))
@@ -409,5 +446,67 @@ function removeAnnotsIn(page: PDFPage, rects: Rect[]): void {
       d.delete(PDFName.of('AP'))
     }
     annots.remove(i)
+  }
+}
+
+/** Medidas do carimbo na caixa: tamanho da letra e espessura da moldura. */
+export function stampLayout(boxW: number, boxH: number, widthAt1: number): { size: number; border: number } {
+  const border = Math.max(1.5, Math.min(boxW, boxH) * 0.06)
+  const size = Math.max(4, Math.min((boxH - border * 4) * 0.62, (boxW - border * 6) / Math.max(widthAt1, 0.01)))
+  return { size, border }
+}
+
+function drawStamp(page: PDFPage, ann: StampAnnotation, font: PDFFont): void {
+  const r = boxOf(ann.a, ann.b)
+  const color = hexToRgb(ann.color)
+  const upright = ann.rot % 180 !== 0
+  const w = upright ? r.h : r.w
+  const h = upright ? r.w : r.h
+  const text = safeText(font, ann.text)
+  const { size, border } = stampLayout(w, h, font.widthOfTextAtSize(text, 1))
+  page.drawRectangle({
+    x: r.x + border / 2,
+    y: r.y + border / 2,
+    width: r.w - border,
+    height: r.h - border,
+    borderColor: color,
+    borderWidth: border,
+    opacity: 0,
+    borderOpacity: 0.85,
+  })
+  const tw = font.widthOfTextAtSize(text, size)
+  const th = size * 0.7
+  // Texto centrado na caixa, em pé na orientação em que a página estava na tela.
+  const ang = (ann.rot * Math.PI) / 180
+  const cx = r.x + r.w / 2
+  const cy = r.y + r.h / 2
+  const x = cx - (Math.cos(ang) * tw) / 2 + (Math.sin(ang) * th) / 2
+  const y = cy - (Math.sin(ang) * tw) / 2 - (Math.cos(ang) * th) / 2
+  page.drawText(text, { x, y, size, font, color, opacity: 0.85, rotate: degrees(ann.rot) })
+}
+
+/**
+ * Cria as áreas clicáveis (links) nas páginas já montadas. `pages` liga cada página do
+ * documento em edição (PageItem.id) à página de saída correspondente.
+ */
+export function addLinks(doc: PDFDocument, anns: readonly Annotation[], pages: Map<string, PDFPage>): void {
+  for (const ann of anns) {
+    if (ann.type !== 'link') continue
+    const page = pages.get(ann.pageId)
+    if (!page) continue
+    const r = boxOf(ann.a, ann.b)
+    const target = ann.targetPageId ? pages.get(ann.targetPageId) : undefined
+    const extra: Record<string, unknown> = {}
+    if (ann.url) extra.A = doc.context.obj({ S: 'URI', URI: PDFString.of(ann.url) })
+    else if (target) extra.Dest = doc.context.obj([target.ref, PDFName.of('Fit')])
+    else continue
+    const link = doc.context.obj({
+      Type: 'Annot',
+      Subtype: 'Link',
+      Rect: [r.x, r.y, r.x + r.w, r.y + r.h],
+      Border: [0, 0, 0],
+    })
+    for (const [k, v] of Object.entries(extra)) link.set(PDFName.of(k), v as PDFDict)
+    page.node.addAnnot(doc.context.register(link))
   }
 }

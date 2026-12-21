@@ -7,6 +7,8 @@ import {
   boxOf,
   isResizable,
   moveAnnotation,
+  stampLayout,
+  type LinkAnnotation,
   NOTE_SIZE,
   TEXT_LINE_HEIGHT,
   type Annotation,
@@ -98,6 +100,10 @@ interface Props {
   onDelete: (id: string) => void
   /** Imagem escolhida, esperando o clique ou arraste que define onde ela fica. */
   pendingImage: PendingImage | null
+  /** Carimbo escolhido para a ferramenta Carimbo. */
+  stamp: { text: string; color: string }
+  /** Área desenhada com a ferramenta Link: pede o destino. */
+  onRequestLink: (draft: LinkAnnotation) => void
   /** Texto da página, para encaixar destaques nas linhas. */
   loadTextBoxes: () => Promise<TextBox[]>
 }
@@ -216,11 +222,15 @@ export function AnnotationLayer(props: Props) {
     svgRef.current!.setPointerCapture(e.pointerId)
     const base = { id: newId('ann'), pageId, color: tool === 'whiteout' ? '#ffffff' : tool === 'redact' ? '#000000' : style.color }
     const ann: Annotation =
-      tool === 'ink'
-        ? { ...base, type: 'ink', points: [pt], width: style.width }
-        : tool === 'line' || tool === 'arrow'
-          ? { ...base, type: tool, a: pt, b: pt, width: style.width }
-          : { ...base, type: tool as BoxTool, a: pt, b: pt, width: style.width }
+      tool === 'stamp'
+        ? { ...base, type: 'stamp', a: pt, b: pt, text: props.stamp.text, color: props.stamp.color, rot: viewport.rotation }
+        : tool === 'link'
+          ? { ...base, type: 'link', a: pt, b: pt, color: '#1e63d6' }
+          : tool === 'ink'
+            ? { ...base, type: 'ink', points: [pt], width: style.width }
+            : tool === 'line' || tool === 'arrow'
+              ? { ...base, type: tool, a: pt, b: pt, width: style.width }
+              : { ...base, type: tool as BoxTool, a: pt, b: pt, width: style.width }
     setDrag({ kind: 'draw', ann })
   }
 
@@ -263,7 +273,16 @@ export function AnnotationLayer(props: Props) {
     } else {
       const a = drag.ann
       const big = a.type === 'ink' ? a.points.length > 1 : 'b' in a && Math.hypot(a.a[0] - a.b[0], a.a[1] - a.b[1]) > 3
-      if (big) props.onAdd(withSnap(a))
+      if (a.type === 'stamp' && !big) {
+        // Um clique põe o carimbo no tamanho padrão, centrado onde se clicou.
+        const upright = viewport.rotation % 180 !== 0
+        const w = Math.max(90, a.text.length * 11 + 34)
+        const h = 40
+        const [hw, hh] = upright ? [h / 2, w / 2] : [w / 2, h / 2]
+        props.onAdd({ ...a, a: [a.a[0] - hw, a.a[1] - hh], b: [a.a[0] + hw, a.a[1] + hh] })
+      } else if (a.type === 'link') {
+        if (big) props.onRequestLink(a)
+      } else if (big) props.onAdd(withSnap(a))
     }
     setDrag(null)
   }
@@ -536,6 +555,61 @@ function AnnotationShape({ ann, viewport, selected }: { ann: Annotation; viewpor
           strokeDasharray="4 3"
           strokeWidth={selected ? 0 : 1}
         />
+      )
+    }
+    case 'stamp': {
+      const r = screenBox(ann.a, ann.b)
+      const upright = viewport.rotation % 180 !== 0
+      const w = upright ? r.h : r.w
+      const h = upright ? r.w : r.h
+      const { size, border } = stampLayout(w / s, h / s, ann.text.length * 0.66)
+      const angle = (((ann.rot - viewport.rotation) % 360) + 360) % 360
+      const cx = r.x + r.w / 2
+      const cy = r.y + r.h / 2
+      return (
+        <g {...common} opacity={0.85}>
+          <rect
+            x={r.x + (border * s) / 2}
+            y={r.y + (border * s) / 2}
+            width={Math.max(0, r.w - border * s)}
+            height={Math.max(0, r.h - border * s)}
+            fill="transparent"
+            stroke={ann.color}
+            strokeWidth={border * s}
+          />
+          <text
+            x={cx}
+            y={cy}
+            fill={ann.color}
+            fontFamily="Helvetica, Arial, sans-serif"
+            fontWeight="bold"
+            fontSize={size * s}
+            textAnchor="middle"
+            dominantBaseline="central"
+            transform={`rotate(${-angle} ${cx} ${cy})`}
+          >
+            {ann.text}
+          </text>
+        </g>
+      )
+    }
+    case 'link': {
+      const r = screenBox(ann.a, ann.b)
+      return (
+        <g {...common}>
+          <title>{ann.url ? `Link: ${ann.url}` : 'Link para outra página'}</title>
+          <rect
+            x={r.x}
+            y={r.y}
+            width={r.w}
+            height={r.h}
+            fill="#1e63d6"
+            fillOpacity={0.08}
+            stroke="#1e63d6"
+            strokeDasharray="5 3"
+            strokeWidth={1.2}
+          />
+        </g>
       )
     }
     case 'redact': {

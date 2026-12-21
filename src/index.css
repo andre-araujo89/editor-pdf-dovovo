@@ -556,3 +556,64 @@ button.on {
   color: var(--text);
   font-weight: 600;
 }
+.side-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+.side-tabs button {
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 8px 4px;
+  color: var(--muted);
+}
+.side-tabs button.active {
+  color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.bookmarks {
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bookmarks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.bookmarks li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.bookmarks .bm-title {
+  flex: 1;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bookmarks .bm-title:hover {
+  background: var(--accent-soft);
+}
+.bm-actions button {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--muted);
+}
+.bookmarks li:not(:hover) .bm-actions {
+  visibility: hidden;
+}
+.toolbar select {
+  max-width: 160px;
+}

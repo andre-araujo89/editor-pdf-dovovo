@@ -43,6 +43,9 @@ Para gerar uma nova versão, rode o fluxo **Aplicativo** em *Actions* (botão *R
 - **Cabeçalho e rodapé**: cabeçalho, rodapé, números de página (`Página {n} de {total}`), data e marca d'água em todas as páginas, sempre em pé mesmo em páginas giradas
 - **Reconhecer texto** (OCR): nas páginas escaneadas, acha o texto (português e inglês) e o grava invisível por cima da imagem, para buscar, selecionar e copiar. Funciona sem internet
 - **Exportar**: para Word (.docx), com o texto em parágrafos, negrito, itálico e tamanhos, ou como imagens PNG/JPG de cada página (96, 150 ou 300 dpi)
+- **Carimbos** (Aprovado, Pago, Recebido, Confidencial, Confere com o original…), com ou sem data
+- **Links**: área clicável que abre um endereço da internet ou vai para outra página
+- **Marcadores**: lista lateral com o índice do PDF; adicionar, renomear, mudar de nível e excluir
 - Comentar e desenhar: destacar, sublinhar, riscar, notas, caixas de texto, caneta,
   retângulo, elipse, linha e seta, com cores e espessuras. No modo **Selecionar** dá para
   mover, recolorir, editar (duplo clique em texto ou nota) e excluir (`Delete`) as marcações.
