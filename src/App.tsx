@@ -31,6 +31,7 @@ import { AskPasswordDialog, ProtectDialog } from './components/PasswordDialog'
 import { DecorDialog } from './components/DecorDialog'
 import { ExportDialog, type ExportChoice } from './components/ExportDialog'
 import { CompressDialog } from './components/CompressDialog'
+import { CertSignDialog, type CertSignChoice } from './components/CertSignDialog'
 import type { Quality } from './lib/compress'
 import { DecorPreview } from './components/DecorPreview'
 import { BookmarksPanel } from './components/BookmarksPanel'
@@ -48,6 +49,7 @@ type Dialog =
   | { kind: 'decor' }
   | { kind: 'export' }
   | { kind: 'compress' }
+  | { kind: 'cert-sign' }
   | { kind: 'crop'; pageId: string; crop: [number, number, number, number] }
   | { kind: 'new-link'; draft: LinkAnnotation }
   | { kind: 'bookmark'; existing?: Bookmark }
@@ -437,6 +439,33 @@ export default function App() {
       setStatus(`Erro ao reconhecer o texto: ${(e as Error).message}`)
     } finally {
       setOcrBusy(false)
+    }
+  }
+
+  async function certSign(c: CertSignChoice) {
+    if (!hasDoc) return
+    setStatus('Assinando…')
+    try {
+      const pdf = await buildPdf(pages, sources, annots, formEdits, decor, bookmarks)
+      const { signWithCertificate } = await import('./lib/digitalSign')
+      let visible: { pageIndex: number; rect: [number, number, number, number] } | undefined
+      if (c.visible) {
+        // Selo no canto inferior direito da área visível da página atual.
+        const { PDFDocument } = await import('@cantoo/pdf-lib')
+        const box = (await PDFDocument.load(pdf)).getPage(current).getCropBox()
+        const x1 = box.x + box.width - 24
+        const y0 = box.y + 24
+        visible = { pageIndex: current, rect: [x1 - 210, y0, x1, y0 + 62] }
+      }
+      const signed = await signWithCertificate(pdf, c.p12, c.password, { reason: c.reason, location: c.location, visible })
+      const where = await saveFile(signed, `${title}-assinado.pdf`, docDir)
+      setStatus(
+        where === null
+          ? null
+          : `Documento assinado digitalmente${isDesktop ? ` e salvo em ${where}` : ''}. Não altere o arquivo assinado: qualquer mudança invalida a assinatura.`,
+      )
+    } catch (e) {
+      setStatus(`Erro ao assinar: ${(e as Error).message}`)
     }
   }
 
@@ -864,6 +893,16 @@ export default function App() {
           <button className="primary" onClick={() => setDialog({ kind: 'signature' })} title="Assinar o documento">
             Assinar
           </button>
+          <button
+            onClick={() =>
+              savePassword
+                ? setStatus('Para assinar com certificado, tire antes a senha do documento (botão Protegido).')
+                : setDialog({ kind: 'cert-sign' })
+            }
+            title="Assinatura digital com certificado A1 (.pfx/.p12), como e-CPF e e-CNPJ"
+          >
+            Certificado digital
+          </button>
           {selectedAnn && (
             <button className="danger" onClick={() => deleteAnn(selectedAnn)} title="Excluir marcação (Delete)">
               Excluir marcação
@@ -1154,6 +1193,16 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+      {dialog?.kind === 'cert-sign' && (
+        <CertSignDialog
+          pageNumber={current + 1}
+          onCancel={() => setDialog(null)}
+          onConfirm={(c) => {
+            setDialog(null)
+            void certSign(c)
+          }}
+        />
       )}
       {dialog?.kind === 'compress' && (
         <CompressDialog

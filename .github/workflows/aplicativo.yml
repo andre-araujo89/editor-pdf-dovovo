@@ -36,7 +36,7 @@ jobs:
           - plataforma: windows-latest
             nome: windows
             args: ''
-          - plataforma: macos-latest
+          - plataforma: macos-14
             nome: macos
             args: '--target universal-apple-darwin'
           - plataforma: ubuntu-22.04
