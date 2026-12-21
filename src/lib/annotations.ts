@@ -36,6 +36,7 @@ export type Tool =
   | 'redact'
   | 'stamp'
   | 'link'
+  | 'crop'
   | 'image'
   | 'edittext'
 

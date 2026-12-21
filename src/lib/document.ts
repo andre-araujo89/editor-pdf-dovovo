@@ -23,6 +23,8 @@ export interface PageItem {
   sourceIndex: number
   /** Rotação extra aplicada pelo usuário, em graus (múltiplo de 90). */
   rotation: number
+  /** Recorte da página: [x0, y0, x1, y1] no espaço do PDF. */
+  crop?: [number, number, number, number]
 }
 
 let counter = 0
@@ -133,6 +135,7 @@ export async function buildPdf(
     for (let i = 0; i < pages.length; i++) {
       const page = docPages[i]
       page.setRotation(degrees(normalizeRotation(page.getRotation().angle + pages[i].rotation)))
+      applyCrop(page, pages[i].crop)
       const anns = annotations.filter((a) => a.pageId === pages[i].id)
       if (anns.length && (await drawAnnotations(doc, page, anns)).rasterRects.length) raster.push(i)
       if (hasDecor(decor)) await drawDecor(doc, page, decor, i, pages.length, decorFonts)
@@ -166,6 +169,7 @@ export async function buildPdf(
     const [copied] = await out.copyPages(src, [page.sourceIndex])
     const base = copied.getRotation().angle
     copied.setRotation(degrees(normalizeRotation(base + page.rotation)))
+    applyCrop(copied, page.crop)
     out.addPage(copied)
     const anns = annotations.filter((a) => a.pageId === page.id)
     if (anns.length && (await drawAnnotations(out, copied, anns)).rasterRects.length) raster.push(out.getPageCount() - 1)
@@ -189,4 +193,16 @@ function outlineItems(bookmarks: readonly Bookmark[], pages: Map<string, PDFPage
     const page = pages.get(b.pageId)
     return page ? [{ title: b.title, page, level: b.level }] : []
   })
+}
+
+/** Recorte: a área visível (CropBox) passa a ser só a escolhida, dentro da página. */
+function applyCrop(page: PDFPage, crop: PageItem['crop']): void {
+  if (!crop) return
+  const box = page.getCropBox()
+  const x0 = Math.max(crop[0], box.x)
+  const y0 = Math.max(crop[1], box.y)
+  const x1 = Math.min(crop[2], box.x + box.width)
+  const y1 = Math.min(crop[3], box.y + box.height)
+  if (x1 - x0 < 1 || y1 - y0 < 1) return
+  page.setCropBox(x0, y0, x1 - x0, y1 - y0)
 }

@@ -48,6 +48,7 @@ type Dialog =
   | { kind: 'decor' }
   | { kind: 'export' }
   | { kind: 'compress' }
+  | { kind: 'crop'; pageId: string; crop: [number, number, number, number] }
   | { kind: 'new-link'; draft: LinkAnnotation }
   | { kind: 'bookmark'; existing?: Bookmark }
   | { kind: 'new-text'; type: 'text' | 'note'; pageId: string; at: Pt; rot: number }
@@ -84,6 +85,11 @@ const TOOLS: { tool: Tool; label: string; title: string }[] = [
   },
   { tool: 'stamp', label: 'Carimbo', title: 'Carimbo: escolha o modelo ao lado e clique (ou arraste) na página' },
   { tool: 'link', label: 'Link', title: 'Link: arraste sobre a área que vai ser clicável e informe o endereço ou a página' },
+  {
+    tool: 'crop',
+    label: 'Recortar',
+    title: 'Recortar: arraste sobre a parte da página que deve ficar. Um clique numa página recortada tira o recorte.',
+  },
   { tool: 'ink', label: 'Caneta', title: 'Desenho à mão livre' },
   { tool: 'rect', label: 'Retângulo', title: 'Retângulo' },
   { tool: 'ellipse', label: 'Elipse', title: 'Elipse' },
@@ -157,9 +163,10 @@ export default function App() {
   const [dialog, setDialog] = useState<Dialog>(null)
   const [stampIdx, setStampIdx] = useState(0)
   const [stampDate, setStampDate] = useState(true)
+  const [today] = useState(() => new Date().toLocaleDateString('pt-BR'))
   const stamp = useMemo(
-    () => ({ ...STAMPS[stampIdx], text: STAMPS[stampIdx].text + (stampDate ? ' ' + new Date().toLocaleDateString('pt-BR') : '') }),
-    [stampIdx, stampDate],
+    () => ({ ...STAMPS[stampIdx], text: STAMPS[stampIdx].text + (stampDate ? ' ' + today : '') }),
+    [stampIdx, stampDate, today],
   )
   // Senha que o PDF salvo vai pedir para abrir (null = sem senha).
   const [savePassword, setSavePassword] = useState<string | null>(null)
@@ -928,7 +935,7 @@ export default function App() {
                   }}
                 >
                   {doc && (
-                    <PageCanvas doc={doc} sourceIndex={p.sourceIndex} rotation={p.rotation} scale={zoom * 1.25}>
+                    <PageCanvas doc={doc} sourceIndex={p.sourceIndex} rotation={p.rotation} crop={p.crop} scale={zoom * 1.25}>
                       {(vp) => (
                         <>
                           {hasDecor(decor) && <DecorPreview viewport={vp} decor={decor} index={pages.indexOf(p)} total={pages.length} />}
@@ -951,6 +958,17 @@ export default function App() {
                             pendingImage={tool === 'image' ? pendingImage : null}
                             stamp={stamp}
                             onRequestLink={(draft) => setDialog({ kind: 'new-link', draft })}
+                            onCrop={(a, b) =>
+                              a === b
+                                ? p.crop &&
+                                  (commit(pages.map((pg) => (pg.id === p.id ? { ...pg, crop: undefined } : pg))),
+                                  setStatus('Recorte tirado desta página.'))
+                                : setDialog({
+                                    kind: 'crop',
+                                    pageId: p.id,
+                                    crop: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])],
+                                  })
+                            }
                             loadTextBoxes={textLoader(p.sourceId, p.sourceIndex)}
                             onUpdate={updateAnn}
                             onDelete={deleteAnn}
@@ -1103,6 +1121,39 @@ export default function App() {
             return null
           }}
         />
+      )}
+      {dialog?.kind === 'crop' && (
+        <div className="backdrop" onClick={() => setDialog(null)}>
+          <div className="dialog" role="dialog" aria-label="Recortar" onClick={(e) => e.stopPropagation()}>
+            <h2>Recortar</h2>
+            <p>Só a área marcada fica visível. O recorte pode ser desfeito com Ctrl+Z.</p>
+            <div className="dialog-actions">
+              <button onClick={() => setDialog(null)}>Cancelar</button>
+              <button
+                onClick={() => {
+                  const c = dialog.crop
+                  commit(pages.map((pg) => ({ ...pg, crop: c })))
+                  setDialog(null)
+                  setTool('select')
+                }}
+              >
+                Todas as páginas
+              </button>
+              <button
+                className="primary"
+                autoFocus
+                onClick={() => {
+                  const c = dialog.crop
+                  commit(pages.map((pg) => (pg.id === dialog.pageId ? { ...pg, crop: c } : pg)))
+                  setDialog(null)
+                  setTool('select')
+                }}
+              >
+                Só esta página
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {dialog?.kind === 'compress' && (
         <CompressDialog

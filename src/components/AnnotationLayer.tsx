@@ -104,6 +104,8 @@ interface Props {
   stamp: { text: string; color: string }
   /** Área desenhada com a ferramenta Link: pede o destino. */
   onRequestLink: (draft: LinkAnnotation) => void
+  /** Área desenhada com a ferramenta Recortar (cantos no espaço do PDF). */
+  onCrop: (a: Pt, b: Pt) => void
   /** Texto da página, para encaixar destaques nas linhas. */
   loadTextBoxes: () => Promise<TextBox[]>
 }
@@ -226,11 +228,13 @@ export function AnnotationLayer(props: Props) {
         ? { ...base, type: 'stamp', a: pt, b: pt, text: props.stamp.text, color: props.stamp.color, rot: viewport.rotation }
         : tool === 'link'
           ? { ...base, type: 'link', a: pt, b: pt, color: '#1e63d6' }
-          : tool === 'ink'
-            ? { ...base, type: 'ink', points: [pt], width: style.width }
-            : tool === 'line' || tool === 'arrow'
-              ? { ...base, type: tool, a: pt, b: pt, width: style.width }
-              : { ...base, type: tool as BoxTool, a: pt, b: pt, width: style.width }
+          : tool === 'crop'
+            ? { ...base, id: 'recorte', type: 'rect', a: pt, b: pt, width: 1, color: '#5b32d6' }
+            : tool === 'ink'
+              ? { ...base, type: 'ink', points: [pt], width: style.width }
+              : tool === 'line' || tool === 'arrow'
+                ? { ...base, type: tool, a: pt, b: pt, width: style.width }
+                : { ...base, type: tool as BoxTool, a: pt, b: pt, width: style.width }
     setDrag({ kind: 'draw', ann })
   }
 
@@ -280,6 +284,8 @@ export function AnnotationLayer(props: Props) {
         const h = 40
         const [hw, hh] = upright ? [h / 2, w / 2] : [w / 2, h / 2]
         props.onAdd({ ...a, a: [a.a[0] - hw, a.a[1] - hh], b: [a.a[0] + hw, a.a[1] + hh] })
+      } else if (tool === 'crop') {
+        if ('b' in a) props.onCrop(a.a, big ? a.b : a.a)
       } else if (a.type === 'link') {
         if (big) props.onRequestLink(a)
       } else if (big) props.onAdd(withSnap(a))

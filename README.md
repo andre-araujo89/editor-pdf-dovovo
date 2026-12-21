@@ -48,6 +48,7 @@ Para gerar uma nova versão, rode o fluxo **Aplicativo** em *Actions* (botão *R
 - **Marcadores**: lista lateral com o índice do PDF; adicionar, renomear, mudar de nível e excluir
 - **Criar PDF de fotos**: abra ou arraste fotos (JPG, PNG, WebP…) e cada uma vira uma página A4
 - **Reduzir tamanho**: salva uma cópia menor, diminuindo as fotos (três níveis de qualidade)
+- **Recortar**: arraste sobre a parte da página que deve ficar (só esta página ou todas); um clique numa página recortada tira o recorte
 - Comentar e desenhar: destacar, sublinhar, riscar, notas, caixas de texto, caneta,
   retângulo, elipse, linha e seta, com cores e espessuras. No modo **Selecionar** dá para
   mover, recolorir, editar (duplo clique em texto ou nota) e excluir (`Delete`) as marcações.

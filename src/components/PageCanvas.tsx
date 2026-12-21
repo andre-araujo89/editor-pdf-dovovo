@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { PageViewport, PdfDoc, RenderTask } from '../lib/pdfjs'
+import { viewportFor, type Crop, type PageViewport, type PdfDoc, type RenderTask } from '../lib/pdfjs'
 
 interface Props {
   doc: PdfDoc
   sourceIndex: number
   rotation: number
+  /** Área recortada (só ela aparece). */
+  crop?: Crop
   /** Escala de desenho (1 = 72 dpi). */
   scale: number
   /** Se informado, reduz a escala para a página caber nesta largura e altura (em px). */
@@ -20,7 +22,8 @@ function fit(base: { width: number; height: number }, scale: number, fitBox?: nu
 }
 
 /** Desenha uma página do PDF num canvas, só quando ela fica visível na tela. */
-export function PageCanvas({ doc, sourceIndex, rotation, scale, fitBox, className, children }: Props) {
+export function PageCanvas({ doc, sourceIndex, rotation, crop, scale, fitBox, className, children }: Props) {
+  const cropKey = crop?.join(',')
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
@@ -32,16 +35,14 @@ export function PageCanvas({ doc, sourceIndex, rotation, scale, fitBox, classNam
     void doc.getPage(sourceIndex + 1).then((page) => {
       if (cancelled) return
       const rot = (page.rotate + rotation) % 360
-      const vp = page.getViewport({
-        scale: fit(page.getViewport({ scale: 1, rotation: rot }), scale, fitBox),
-        rotation: rot,
-      })
+      const vp = viewportFor(page, fit(viewportFor(page, 1, rot, crop), scale, fitBox), rot, crop)
       setViewport(vp)
     })
     return () => {
       cancelled = true
     }
-  }, [doc, sourceIndex, rotation, scale, fitBox])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, sourceIndex, rotation, scale, fitBox, cropKey])
 
   useEffect(() => {
     const el = boxRef.current
@@ -62,8 +63,8 @@ export function PageCanvas({ doc, sourceIndex, rotation, scale, fitBox, classNam
       if (cancelled || !canvas) return
       const ratio = window.devicePixelRatio || 1
       const rot = (page.rotate + rotation) % 360
-      const s = fit(page.getViewport({ scale: 1, rotation: rot }), scale, fitBox)
-      const vp = page.getViewport({ scale: s * ratio, rotation: rot })
+      const s = fit(viewportFor(page, 1, rot, crop), scale, fitBox)
+      const vp = viewportFor(page, s * ratio, rot, crop)
       canvas.width = Math.floor(vp.width)
       canvas.height = Math.floor(vp.height)
       task = page.render({ canvas, viewport: vp })
@@ -73,7 +74,8 @@ export function PageCanvas({ doc, sourceIndex, rotation, scale, fitBox, classNam
       cancelled = true
       task?.cancel()
     }
-  }, [doc, sourceIndex, rotation, scale, fitBox, visible])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, sourceIndex, rotation, scale, fitBox, visible, cropKey])
 
   return (
     <div
