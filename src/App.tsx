@@ -309,6 +309,71 @@ export default function App() {
     }
   }, [hasDoc, pages, sources, annots, formEdits, title, docDir, savePassword, decor])
 
+  const [ocrBusy, setOcrBusy] = useState(false)
+
+  /** Reconhece o texto das páginas escaneadas (sem texto) e grava o texto invisível nos arquivos abertos. */
+  async function recognizeText() {
+    if (!hasDoc || ocrBusy) return
+    setOcrBusy(true)
+    try {
+      const { pageHasText, recognizePage, addInvisibleText } = await import('./lib/ocr')
+      setStatus('Procurando páginas escaneadas…')
+      const todo: PageItem[] = []
+      for (const p of pages) {
+        const doc = docs.get(p.sourceId)
+        if (
+          doc &&
+          !todo.some((t) => t.sourceId === p.sourceId && t.sourceIndex === p.sourceIndex) &&
+          !(await pageHasText(doc, p.sourceIndex))
+        )
+          todo.push(p)
+      }
+      if (!todo.length) {
+        setStatus('Todas as páginas já têm texto: não há o que reconhecer.')
+        return
+      }
+      const { PDFDocument } = await import('@cantoo/pdf-lib')
+      const updated = new Map<string, Uint8Array>()
+      let done = 0
+      let found = 0
+      for (const sourceId of new Set(todo.map((t) => t.sourceId))) {
+        const src = sources.get(sourceId)
+        const view = docs.get(sourceId)
+        if (!src || !view) continue
+        const pdf = await PDFDocument.load(src.bytes)
+        const fonts = new Map()
+        for (const t of todo.filter((x) => x.sourceId === sourceId)) {
+          done++
+          setStatus(`Reconhecendo texto: página ${pages.indexOf(t) + 1} (${done} de ${todo.length})…`)
+          const words = await recognizePage(view, t.sourceIndex)
+          found += words.length
+          await addInvisibleText(pdf, t.sourceIndex, words, fonts)
+        }
+        updated.set(sourceId, await pdf.save())
+      }
+      // Troca os arquivos abertos pelas versões com texto (marcações e páginas continuam iguais).
+      const views = await Promise.all([...updated].map(async ([id, bytes]) => [id, await openForView(bytes)] as const))
+      setSources((m) => new Map([...m].map(([id, s]) => [id, updated.has(id) ? { ...s, bytes: updated.get(id)! } : s])))
+      setDocs((m) => {
+        const next = new Map(m)
+        for (const [id, v] of views) {
+          void next.get(id)?.loadingTask.destroy()
+          next.set(id, v)
+        }
+        return next
+      })
+      for (const key of [...textCache.current.keys()]) if (updated.has(key.split(':')[0])) textCache.current.delete(key)
+      for (const key of [...loaders.current.keys()]) if (updated.has(key.split(':')[0])) loaders.current.delete(key)
+      setStatus(
+        `Texto reconhecido em ${todo.length} página(s), ${found} palavra(s). Agora dá para buscar e copiar o texto; salve para guardar.`,
+      )
+    } catch (e) {
+      setStatus(`Erro ao reconhecer o texto: ${(e as Error).message}`)
+    } finally {
+      setOcrBusy(false)
+    }
+  }
+
   const print = useCallback(async () => {
     if (!hasDoc) return
     setStatus('Preparando a impressão…')
@@ -498,6 +563,13 @@ export default function App() {
             title="Cabeçalho, rodapé, números de página e marca d'água"
           >
             Cabeçalho e rodapé
+          </button>
+          <button
+            onClick={() => void recognizeText()}
+            disabled={!hasDoc || ocrBusy}
+            title="Reconhecer o texto de páginas escaneadas (OCR), para buscar e copiar"
+          >
+            {ocrBusy ? 'Reconhecendo…' : 'Reconhecer texto'}
           </button>
         </div>
         <div className="group">
